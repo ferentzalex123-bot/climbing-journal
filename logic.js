@@ -70,17 +70,34 @@ export function focus(climbs, sets, a = analyse(climbs, sets)) {
   return { ...t, kind: t.state, low, high: Math.min(17, low + 1), usual: a.usual };
 }
 
-/* highest grade sent in each of the last 8 months, null when nothing was sent */
-export function months(climbs, today) {
+/* the last 8 months with one value each: the highest grade sent, or the most weight in pull-ups; null when there is nothing */
+function monthly(today, value) {
   const [y, m] = today.split('-').map(Number);
-  return Array.from({ length: 8 }, (_, i) => { const d = new Date(y, m - 8 + i, 1), key = localDate(d).slice(0, 7); return { key, name: d.toLocaleDateString('en-GB', { month: 'short' }), full: d.toLocaleDateString('en-GB', { month: 'long' }), g: highest(climbs.filter(c => c.sent && c.log.at(-1).date.startsWith(key))) }; });
+  return Array.from({ length: 8 }, (_, i) => { const d = new Date(y, m - 8 + i, 1), key = localDate(d).slice(0, 7); return { key, name: d.toLocaleDateString('en-GB', { month: 'short' }), full: d.toLocaleDateString('en-GB', { month: 'long' }), g: value(key) }; });
 }
+export const months = (climbs, today) => monthly(today, key => highest(climbs.filter(c => c.sent && c.log.at(-1).date.startsWith(key))));
+export const pullUp = sets => { const a = sets.filter(x => x.ex === 'pull-ups').map(x => x.kg); return a.length ? Math.max(...a) : null; };
+export const pullUps = (sets, today) => monthly(today, key => pullUp(sets.filter(x => x.date.startsWith(key))));
 export function trend(list) {
   const a = list.filter(m => m.g != null), first = a[0], last = a.at(-1);
   if (!a.length) return 'No sends in 8 months';
   if (a.length === 1) return `First sends in ${first.full}`;
   const top = a.reduce((m, x) => x.g > m.g ? x : m), d = last.g - first.g;
   return top.g > last.g ? `Best was V${top.g} in ${top.full}` : d ? `Up ${d === 1 ? 'one grade' : d + ' grades'} since ${first.full}` : `Steady since ${first.full}`;
+}
+
+/* what a friend's journal has to tell, newest first: climbs sent, and sets better than any on the days before */
+export function news(j) {
+  const out = []; let top = -1;
+  for (const c of [...j.climbs].filter(c => c.sent).sort((a, b) => a.at - b.at)) { out.push({ at: c.at, climb: c, first: top >= 0 && c.g > top }); top = Math.max(top, c.g); }
+  const better = (x, y) => !y || x.kg > y.kg || x.kg === y.kg && x.reps > y.reps, best = {};
+  for (const x of j.sets) {
+    const b = best[x.ex] ??= {};
+    if (b.date !== x.date) Object.assign(b, { date: x.date, before: b.top, item: null });
+    if (b.before && better(x, b.before) && better(x, b.item?.set)) { if (b.item) Object.assign(b.item, { at: x.at, set: x }); else out.push(b.item = { at: x.at, set: x }); }
+    if (better(x, b.top)) b.top = x;
+  }
+  return out.sort((a, b) => b.at - a.at);
 }
 
 /* The saved form: one record per climb, set, workout and own exercise, plus three single ones. `day` is worked out again on every load. */
@@ -104,21 +121,12 @@ export function fromRecords(records) {
   return s;
 }
 
-/* A backup file comes from outside, so every value is checked and only known ones are kept. */
-export const FORMAT = 'climbing-journal', VERSION = 1;
-export function readBackup(text) {
-  let file; try { file = JSON.parse(text); } catch { throw Error('This is not a journal backup.'); }
-  if (file?.format !== FORMAT || !Array.isArray(file.records)) throw Error('This is not a journal backup.');
-  if (file.version !== VERSION) throw Error('This backup comes from a newer version of the app.');
-  const need = ok => { if (!ok) throw Error('This backup is damaged. Nothing was changed.'); };
-  const isId = v => typeof v === 'string' && /^[\w-]{1,64}$/.test(v), num = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi, int = (v, lo, hi) => Number.isInteger(v) && num(v, lo, hi);
-  const isDate = v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && !isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v), text2 = (v, max) => typeof v === 'string' && v.length <= max, at = v => num(v, 0, 1e14);
-  const photos = {}, given = file.photos ?? {};
-  need(typeof given === 'object' && !Array.isArray(given));
-  for (const [id, url] of Object.entries(given)) { need(isId(id) && typeof url === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(url)); photos[id] = url; }
-  const photo = v => v == null || isId(v) && Object.hasOwn(photos, v);
-  need(file.records.every(r => r && typeof r === 'object' && isId(r.id)) && new Set(file.records.map(r => r.id)).size === file.records.length);
-  const known = new Set([...Object.keys(EXERCISES), ...file.records.filter(r => r.type === 'exercise').map(r => r.id)]);
+/* Backup files and friends' records come from outside, so every value is checked and only known ones are kept. */
+const need = ok => { if (!ok) throw Error('This backup is damaged. Nothing was changed.'); };
+const isId = v => typeof v === 'string' && /^[\w-]{1,64}$/.test(v), num = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi, int = (v, lo, hi) => Number.isInteger(v) && num(v, lo, hi);
+const isDate = v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && !isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v), text2 = (v, max) => typeof v === 'string' && v.length <= max, at = v => num(v, 0, 1e14);
+function checker(records, photo) {
+  const known = new Set([...Object.keys(EXERCISES), ...records.filter(r => r.type === 'exercise').map(r => r.id)]);
   const amounts = x => known.has(x.ex) && num(x.kg, -500, 1000) && int(x.reps, 1, 10000) && (!x.mm || EDGES.includes(x.mm));
   const items = a => { need(Array.isArray(a) && a.length <= 100 && a.every(x => x && amounts(x) && int(x.sets, 1, 100))); return a.map(x => pickKeys({ ...x, mm: x.mm || 0 }, ['ex', 'sets', 'reps', 'kg', 'mm'])); };
   const CHECK = {
@@ -131,5 +139,23 @@ export function readBackup(text) {
     session(r) { need(r.id === 'session' && (r.date == null || isDate(r.date))); return { id: r.id, date: r.date ?? null, items: items(r.items) }; },
     settings(r) { need(r.id === 'settings' && int(r.last, 0, 17) && (r.hidden == null || isDate(r.hidden)) && (r.backup == null || at(r.backup))); return { id: r.id, last: r.last, hidden: r.hidden ?? null, backup: r.backup ?? null }; }
   };
-  return { photos, records: file.records.map(r => { need(Object.hasOwn(CHECK, r.type)); return { type: r.type, ...CHECK[r.type](r) }; }) };
+  return r => { need(r && isId(r.id) && Object.hasOwn(CHECK, r.type)); return { type: r.type, ...CHECK[r.type](r) }; };
+}
+/* the ones that make sense, without the rest; an own exercise has to be good before its sets count */
+export function goodRecords(records) {
+  const check = checker([], v => v == null || isId(v)), pass = f => records.flatMap(r => { try { return [f(r)]; } catch { return []; } });
+  return records.some(r => r?.type === 'exercise') ? pass(checker(pass(check).filter(r => r.type === 'exercise'), v => v == null || isId(v))) : pass(check);
+}
+
+export const FORMAT = 'climbing-journal', VERSION = 1;
+export function readBackup(text) {
+  let file; try { file = JSON.parse(text); } catch { throw Error('This is not a journal backup.'); }
+  if (file?.format !== FORMAT || !Array.isArray(file.records)) throw Error('This is not a journal backup.');
+  if (file.version !== VERSION) throw Error('This backup comes from a newer version of the app.');
+  const photos = {}, given = file.photos ?? {};
+  need(typeof given === 'object' && !Array.isArray(given));
+  for (const [id, url] of Object.entries(given)) { need(isId(id) && typeof url === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(url)); photos[id] = url; }
+  const photo = v => v == null || isId(v) && Object.hasOwn(photos, v);
+  need(file.records.every(r => r && typeof r === 'object' && isId(r.id)) && new Set(file.records.map(r => r.id)).size === file.records.length);
+  return { photos, records: file.records.map(checker(file.records, photo)) };
 }

@@ -1,5 +1,6 @@
-import { WALL, HOLDS, MOVES, ZONES, EDGES, BODY, FORMAT, VERSION, localDate, daysBetween, attempts, bodyOk, analyse, highest, usualFlash, focus, months, trend, toRecords, fromRecords, blank, readBackup } from './logic.js';
+import { WALL, HOLDS, MOVES, ZONES, EDGES, BODY, FORMAT, VERSION, localDate, daysBetween, attempts, bodyOk, analyse, highest, usualFlash, focus, months, trend, pullUp, pullUps, news, toRecords, fromRecords, blank, readBackup, goodRecords } from './logic.js';
 import * as store from './store.js';
+import * as cloud from './cloud.js';
 
 const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const PLUS = svg('<path d="M12 5v14M5 12h14"/>'), MINUS = svg('<path d="M5 12h14"/>'), CHECK = svg('<path d="m4 13 5 5L20 6"/>'), NEXT = svg('<path d="m8 4 8 8-8 8"/>'), CLOSE = svg('<path d="M5 5l14 14M19 5 5 19"/>'), CAMERA = svg('<path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/>');
@@ -16,19 +17,22 @@ const date = o => { const d = new Date(); d.setDate(d.getDate() - o); return d; 
 const short = o => say(o, { weekday: 'short', day: 'numeric', month: 'short' });
 const ago = o => o === 0 ? 'Today' : o === 1 ? 'Yesterday' : o < 14 ? o + ' days ago' : Math.floor(o / 7) + ' weeks ago';
 const since = d => d == null ? 'Never' : d === 0 ? 'Today' : d < 14 ? d + ' d ago' : Math.floor(d / 7) + ' wk ago';
-const $ = q => document.querySelector(q), phone = $('.phone'), ui = $('.ui'), scene = $('.scene'), picker = $('#backup-file');
+const $ = q => document.querySelector(q), phone = $('.phone'), ui = $('.ui'), scene = $('.scene'), picker = $('#backup-file'), camera = $('#photo-file'); // outside .ui, or a redraw while the phone's own picker is open would lose the choice
 const installed = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
 
 /* s: the journal, plus what is on screen. Climbs and sets also carry `day`, counted back from today, and `n` or `zone`; redate() fills them in. */
-let s, timer, clock = 0, shot, backupFile, incoming, installPrompt, photoUrl = new Map(), adding = 0; // adding: pictures still being made smaller, saving waits for them
+let s, timer, clock = 0, shot, backupFile, incoming, installPrompt, photoUrl = new Map(), adding = 0, busy = 0, crew = {}; // adding: pictures still being made smaller, saving waits for them; busy: waiting for the server
 const uid = () => crypto.randomUUID(), tick = () => clock = Math.max(Date.now(), clock + 1);
 const top = () => s.over[s.over.length - 1];
+function fill(j, now) {
+  for (const c of j.climbs) { c.n = attempts(c); c.day = daysBetween(c.log.at(-1).date, now); }
+  for (const x of j.sets) { x.day = daysBetween(x.date, now); x.zone = j.ex[x.ex][1]; }
+}
 function redate() {
   const now = localDate(), shift = s.now ? daysBetween(s.now, now) : 0;
   s.now = now;
   if (s.todayDate !== now && s.today.length) s.today = [];
-  for (const c of s.climbs) { c.n = attempts(c); c.day = daysBetween(c.log.at(-1).date, now); }
-  for (const x of s.sets) { x.day = daysBetween(x.date, now); x.zone = s.ex[x.ex][1]; }
+  fill(s, now);
   if (shift) for (const f of s.over) if (f.day) f.day += shift;
 }
 
@@ -40,13 +44,13 @@ const row = (a, b, l, sub) => `<button class="row" data-do="${a}"><b>${b}</b><sp
 const bar = (back, t) => `<div class="bar over"><button data-do="pop">${back}</button><h1>${t}</h1></div>`;
 const head = (t, sub, right = '') => `<div class="head over"><div><h1>${t}</h1><p class="sub">${sub}</p></div>${right}</div>`;
 const big = (a, l) => `<button class="log" data-do="${a}"><span>${l}</span><i>${PLUS}</i></button>`;
-const list = (name, items, none) => items.length ? `<div class="items list" tabindex="0" role="region" aria-label="${name}">${items.join('')}</div>` : `<p class="empty">${none}</p>`;
+const list = (name, items, none, kind = '') => items.length ? `<div class="items list${kind}" tabindex="0" role="region" aria-label="${name}">${items.join('')}</div>` : `<p class="empty">${none}</p>`;
 const panel = (t, right, body, kind = '') => `<div class="panel ${kind}"><header><h2>${t}</h2><span class="sub">${right}</span></header>${body}</div>`;
 const bars = (a, label) => { const m = Math.max(...a.map(x => x[1]), 1); return `<div class="months" style="grid-template-columns:repeat(${a.length},1fr)" role="img" aria-label="${label}">${a.map(([l, v, show], i) => `<div class="${i === a.length - 1 ? 'now' : ''}${v === m ? ' top' : ''}"><b>${show}</b><u style="--v:${v / m};min-height:4px"></u>${l}</div>`).join('')}</div>`; };
-/* spiderweb: one axis per style, distance from the middle is how often; weak ones are the coloured labels */
-const web = (axes, label) => {
-  const m = Math.max(...axes.map(a => a.n), 1), k = axes.length, xy = (i, r) => [Math.sin(i / k * 2 * Math.PI) * r, -Math.cos(i / k * 2 * Math.PI) * r], poly = f => axes.map((a, i) => xy(i, f(a)).map(v => v.toFixed(3)).join()).join(' ');
-  return `<div class="web" role="img" aria-label="${label}: ${axes.map(a => a.name + ' ' + a.n).join('; ')}"><svg viewBox="-1 -1 2 2">${[1, 2 / 3, 1 / 3].map(r => `<polygon points="${poly(() => r)}"/>`).join('')}${axes.map((a, i) => `<path d="M0 0L${xy(i, 1).join(' ')}"/>`).join('')}<polygon class="mine" points="${poly(a => a.n / m)}"/></svg>${axes.map((a, i) => { const [x, y] = xy(i, 1); return `<span class="${a.weak ? 'weak' : ''}" style="--x:${x.toFixed(3)};--y:${y.toFixed(3)}">${a.name}${a.sub ? `<small>${a.sub}</small>` : ''}</span>`; }).join('')}</div>`;
+/* spiderweb: one axis per style, distance from the middle is how often; weak ones are the coloured labels. With `who`, f is that friend's count */
+const web = (axes, label, who) => {
+  const m = Math.max(...axes.flatMap(a => [a.n, a.f || 0]), 1), k = axes.length, xy = (i, r) => [Math.sin(i / k * 2 * Math.PI) * r, -Math.cos(i / k * 2 * Math.PI) * r], poly = f => axes.map((a, i) => xy(i, f(a)).map(v => v.toFixed(3)).join()).join(' ');
+  return `<div class="web" role="img" aria-label="${label}: ${axes.map(a => a.name + ' ' + (who ? `${who} ${a.f}, you ${a.n}` : a.n)).join('; ')}"><svg viewBox="-1 -1 2 2">${[1, 2 / 3, 1 / 3].map(r => `<polygon points="${poly(() => r)}"/>`).join('')}${axes.map((a, i) => `<path d="M0 0L${xy(i, 1).join(' ')}"/>`).join('')}${who ? `<polygon class="theirs" points="${poly(a => a.f / m)}"/>` : ''}<polygon class="mine" points="${poly(a => a.n / m)}"/></svg>${axes.map((a, i) => { const [x, y] = xy(i, 1); return `<span class="${a.weak ? 'weak' : ''}" style="--x:${x.toFixed(3)};--y:${y.toFixed(3)}">${a.name}${a.sub ? `<small>${a.sub}</small>` : ''}</span>`; }).join('')}</div>`;
 };
 const facing = id => id && photoUrl.has(id) ? ` style="background-image:url(${photoUrl.get(id)})"` : '';
 
@@ -56,8 +60,8 @@ const visits = day => s.climbs.flatMap(c => c.log.filter(l => daysBetween(l.date
 const climbRow = ({ c, l, sent }) => row(`edit:${c.id}@${l.date}`, 'V' + c.g, kind(c), !sent ? 'Not yet, ' + tries(l.n) : c.n === 1 ? 'Flash' : tries(c.n));
 
 /* training */
-const load = (e, kg) => s.ex[e][3] ? (kg ? (kg > 0 ? '+' : '−') + Math.abs(kg) + ' kg' : 'Body weight') : kg + ' kg';
-const amount = x => x.reps + (s.ex[x.ex][2] ? ' s' : x.reps === 1 ? ' rep' : ' reps');
+const load = (e, kg, ex = s.ex) => ex[e][3] ? (kg ? (kg > 0 ? '+' : '−') + Math.abs(kg) + ' kg' : 'Body weight') : kg + ' kg';
+const amount = (x, ex = s.ex) => x.reps + (ex[x.ex][2] ? ' s' : x.reps === 1 ? ' rep' : ' reps');
 const best = a => a.reduce((m, x) => x.kg > m.kg || x.kg === m.kg && x.reps > m.reps ? x : m);
 const workout = day => [...new Set(s.sets.filter(x => x.day === day).map(x => x.ex))].map(e => [e, s.sets.filter(x => x.day === day && x.ex === e)]);
 const detail = x => [amount(x), load(x.ex, x.kg).replace('Body', 'body'), x.mm && x.mm + ' mm'].filter(Boolean).join(', ');
@@ -74,11 +78,34 @@ const workouts = () => new Set(s.sets.map(x => x.date)).size;
 const face = id => `<span class="face"${facing(id)}>${photoUrl.has(id) ? '' : CAMERA}</span>`;
 const clean = v => v.trim().replace(',', '.');
 const wrong = f => Object.entries(BODY).filter(([k]) => !bodyOk(k, clean(f[k]))).map(([, [l, u, lo, hi]]) => `${l} goes from ${lo} to ${hi} ${u}.`).join(' ');
-const PRIVATE = 'Everything here is optional and stays on this phone.';
+const PRIVATE = () => cloud.me ? 'Your group sees your name and picture. Height, weight and wingspan stay private.' : 'Everything here is optional and stays on this phone.';
+
+/* friends: their journals, worked out once for each change that comes in */
+const friends = () => {
+  const key = cloud.version + s.now;
+  if (crew.key !== key) crew = { key, list: cloud.friends.map(f => {
+    const j = fromRecords(goodRecords([...f.records.values()])); fill(j, s.now);
+    const all = [...j.climbs, ...j.sets], last = all.length ? Math.min(...all.map(x => x.day)) : null;
+    return { ...f, j, last, at: Math.max(...all.map(x => x.at)), hi: highest(j.climbs), n: j.climbs.filter(c => c.day === last).length };
+  }).sort((a, b) => b.at - a.at || 0) };
+  return crew.list;
+};
+const pal = id => friends().find(f => f.id === id);
+const live = f => Math.abs(Date.now() - f.at) < 72e5;
+const shown = f => f.last == null ? f.climbs || f.training ? 'Nothing logged yet' : 'Shares only their name' : (live(f) ? 'At the gym now' : ago(f.last)) + (f.n ? ', ' + count(f.n, 'climb') : ', training');
+const grade = g => g == null ? '–' : 'V' + g, plus = kg => kg == null ? '–' : kg > 0 ? '+' + kg : kg < 0 ? '−' + -kg : '0';
+const crewRow = f => `<button class="mate" data-do="friend:${f.id}" aria-label="${esc(f.name)}, ${f.hi == null ? '' : `highest V${f.hi}, `}${shown(f).toLowerCase()}"><span class="face"${f.face ? ` style="background-image:url(${f.face})"` : ''}>${f.face ? '' : esc([...f.name][0])}</span><span><b>${esc(f.name)}</b><span class="sub${live(f) ? ' on' : ''}">${shown(f)}</span></span><b>${grade(f.hi)}</b></button>`;
+const when = at => { const m = Math.max(0, Math.floor((Date.now() - at) / 6e4)); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 720 ? Math.floor(m / 60) + ' h ago' : ago(daysBetween(localDate(new Date(at)), s.now)).toLowerCase(); };
+const newsRow = (f, x) => {
+  if (x.climb) { const c = x.climb; return row('friend:' + f.id, 'V' + c.g, esc(f.name) + (x.first ? ` sent a first V${c.g}` : c.n === 1 ? ' flashed it' : ` sent it in ${tries(c.n)}`), kind(c) + ', ' + when(x.at)); }
+  const y = x.set, e = f.j.ex[y.ex]; return row('friend:' + f.id, y.kg ? e[3] ? plus(y.kg) : y.kg : y.reps, `${esc(f.name)} beat their best in ${esc(e[0].toLowerCase())}`, `${amount(y, f.j.ex)}, ${load(y.ex, y.kg, f.j.ex).replace('Body', 'body')}, ${when(x.at)}`);
+};
+const duo = (name, theirs, mine, show, height, label) => { const m = Math.max(...[...theirs, ...mine].map(x => height(x.g)), 1); return `<div class="months duo" role="img" aria-label="${label}: ${theirs.map((x, i) => `${x.name} ${name} ${show(x.g)}, you ${show(mine[i].g)}`).join('; ')}">${theirs.map((x, i) => `<div class="${i === 7 ? 'now' : ''}"><b>${show(x.g)}</b><i><u style="--v:${height(x.g) / m}"></u><u class="you" style="--v:${height(mine[i].g) / m}"></u></i>${x.name}</div>`).join('')}</div>`; };
+const pullTrend = m => { const a = m.filter(x => x.g != null), d = a.length && a.at(-1).g - a[0].g; return !a.length ? 'No pull-ups in 8 months' : a.length === 1 ? 'First pull-ups in ' + a[0].full : d ? `${d > 0 ? 'Up' : 'Down'} ${Math.abs(d)} kg since ${a[0].full}` : 'Steady since ' + a[0].full; };
 
 /* backup reminder: two weeks of new entries that no file has */
 const backupAge = () => s.backup == null ? null : daysBetween(localDate(new Date(s.backup)), s.now);
-const backupDue = () => { const at = [...s.climbs, ...s.sets].map(x => x.at), from = s.backup ?? Math.min(...at); return at.length > 0 && Math.max(...at) > (s.backup ?? 0) && daysBetween(localDate(new Date(from)), s.now) >= 14; };
+const backupDue = () => { if (cloud.me) return false; const at = [...s.climbs, ...s.sets].map(x => x.at), from = s.backup ?? Math.min(...at); return at.length > 0 && Math.max(...at) > (s.backup ?? 0) && daysBetween(localDate(new Date(from)), s.now) >= 14; };
 
 function hint() {
   if (!s.climbs.length && !s.sets.length) return ['Log your first climb', 'After 5 climbs each in 3 styles you get a focus here.'];
@@ -125,11 +152,17 @@ ${panel('Sets by zone', 'Last 8 weeks', web(a.zones.map(z => ({ name: z.name, n:
 <div class="panel chart slim"><h2>${h.length < 2 ? 'One workout so far' : diff ? `${diff > 0 ? 'Up' : 'Down'} ${Math.abs(diff)} ${unit} in ${h.length} workouts` : `Same best set for ${h.length} workouts`}</h2>${bars(h.map(([d, x]) => [say(d, { day: 'numeric', month: 'numeric' }), Math.max(0, val(x)), val(x)]), 'Best set in each workout: ' + h.map(([d, x]) => short(d) + ' ' + amount(x) + ', ' + load(e, x.kg)).join(', '))}</div>`;
   },
   Friends() {
-    return `${head('Friends', 'Not ready yet')}<div class="push"></div><div class="panel"><h2>See how your friends climb</h2><p style="margin:4px 0">Signing in and groups are the next part of this app. Keep logging: your journal is on this phone and will still be here then.</p></div>`;
+    const me = cloud.me;
+    if (!me?.group) return `${head('Friends', 'No group yet', me ? '<button class="mini" data-do="sharing">Account</button>' : '')}<div class="push"></div><div class="panel"><h2>${cloud.moved ? 'Your account is on another phone now' : 'See how your friends climb'}</h2><p style="margin:4px 0 12px">${cloud.moved ? 'The journal on this phone stays here, but it is no longer saved online.' : 'Start a group and invite them, or type the code a friend sent you. No email, no password.'}</p>
+<div class="two" style="margin:0"><button class="go" data-do="group:start">Start a group</button><button class="go p" data-do="group:join">I have a code</button></div>${me ? '' : '<button class="link" style="margin-bottom:-8px" data-do="bring">Bring my account to this phone</button>'}</div>`;
+    const all = friends(), feed = all.flatMap(f => news(f.j).slice(0, 30).map(x => [f, x])).sort((a, b) => b[1].at - a[1].at).slice(0, 30);
+    return `${head('Friends', cloud.fresh() ? 'Updated just now' : cloud.at ? (cloud.offline ? 'No signal, updated ' : 'Updated ') + when(cloud.at) : cloud.offline ? 'No signal' : 'Updating', '<div class="minis"><button class="mini" data-do="sharing">Sharing</button><button class="mini" data-do="invite">Invite</button></div>')}
+${panel('Your group', count(all.length + 1, 'member'), list('Your group', all.map(crewRow), 'Only you so far. Tap Invite and send the code to your friends.', ' crew'), 'sent')}
+${panel('Latest', feed.length ? 'Newest first' : '', list('Latest from friends', feed.map(x => newsRow(...x)), 'Climbs your friends send show up here.'), 'sent latest')}`;
   },
   Profile() {
     const days = [...new Set([...s.climbs.flatMap(c => c.log.map(l => l.date)), ...s.sets.map(x => x.date)])].sort().reverse(), p = s.prof, age = backupAge(); let month;
-    return `${head('Profile', age == null ? 'No backup yet' : 'Last backup ' + ago(age).toLowerCase(), '<div class="minis"><button class="mini" data-do="backup">Backup</button><button class="mini" data-do="profile">Edit</button></div>')}
+    return `${head('Profile', cloud.me ? cloud.waiting ? count(cloud.waiting, 'change') + ' waiting for signal' : 'Saved online' : age == null ? 'No backup yet' : 'Last backup ' + ago(age).toLowerCase(), '<div class="minis"><button class="mini" data-do="backup">Backup</button><button class="mini" data-do="profile">Edit</button></div>')}
 <div class="panel me"><div class="who">${face(p.photo)}<div><h2>${esc(p.name) || 'Add your name'}</h2><p class="sub">${count(s.climbs.length, 'climb')}, ${count(workouts(), 'workout')}</p></div></div>
 <dl>${Object.entries(BODY).map(([k, [l, u]]) => `<div><dt class="sub">${l}</dt><dd>${p[k] ? esc(p[k]) + ` <small>${u}</small>` : '–'}</dd></div>`).join('')}</dl></div>
 ${panel('Journal', days.length ? count(days.length, 'day') + ' logged' : '', list('Journal', days.map(on => {
@@ -167,7 +200,7 @@ ${lab('Exercises', f.items.length ? 'Tap one to change it' : '')}${f.items.lengt
 ${lab('Wall', f.wall ? '' : 'Choose one to save')}<div class="pickrow">${WALL.map(w => act('wall', w, f.wall === w)).join('')}</div>
 ${lab('Holds')}<div class="pickrow">${HOLDS.map(t => act('tag', t, f.tags.includes(t))).join('')}</div>
 ${lab('Movement')}<div class="pickrow">${MOVES.map(t => act('tag', t, f.tags.includes(t))).join('')}</div>
-${f.note == null ? `<div class="links"><button class="link" data-do="note">Add photo or note</button>${f.mode ? '<button class="link" data-do="askclimb">Delete climb</button>' : ''}</div>` : `<div class="noted"><textarea id="note" aria-label="Note" placeholder="Beta, conditions, what to try next" maxlength="2000">${esc(f.note)}</textarea><label${facing(f.photo)}><input id="photo" type="file" accept="image/*" aria-label="Add photo">${f.photo ? '' : CAMERA}</label></div>${f.mode ? '<button class="link" data-do="askclimb">Delete climb</button>' : ''}`}
+${f.note == null ? `<div class="links"><button class="link" data-do="note">Add photo or note</button>${f.mode ? '<button class="link" data-do="askclimb">Delete climb</button>' : ''}</div>` : `<div class="noted"><textarea id="note" aria-label="Note" placeholder="Beta, conditions, what to try next" maxlength="2000">${esc(f.note)}</textarea><button data-do="photo" aria-label="${f.photo ? 'Change' : 'Add'} photo"${facing(f.photo)}>${photoUrl.has(f.photo) ? '' : CAMERA}</button></div>${f.mode ? '<button class="link" data-do="askclimb">Delete climb</button>' : ''}`}
 ${f.early ? `<button class="go p full" style="margin-top:8px" data-do="save:${f.sent}"${adding ? ' disabled' : ''}>Save</button>` : `<div class="two"><button class="go" data-do="save:0"${f.wall && !adding ? '' : ' disabled'}>Not yet</button><button class="go p" data-do="save:1"${f.wall && !adding ? '' : ' disabled'}>Sent</button></div>`}</div>`;
   },
   pick(f) {
@@ -188,10 +221,10 @@ ${lab(f.day ? 'Sets on ' + short(f.day) : 'Sets today', t ? a.length + ' of ' + 
   },
   profile(f) {
     return `${bar('Cancel', 'Edit profile')}<div class="push"></div><div class="sheet">
-<label class="who pic">${face(f.photo)}<span>${f.photo ? 'Change picture' : 'Add a picture'}</span><input id="photo" type="file" accept="image/*" aria-label="Profile picture"></label>
+<button class="who pic" data-do="photo">${face(f.photo)}<span>${f.photo ? 'Change picture' : 'Add a picture'}</span></button>
 ${lab('Name')}<input type="text" id="name" autocomplete="given-name" aria-label="Name" maxlength="20" value="${esc(f.name)}">
 <div class="body">${Object.entries(BODY).map(([k, [l, u]]) => `<label><span><b>${l}</b> ${u}</span><input type="text" id="${k}" inputmode="decimal" autocomplete="off" maxlength="5" value="${esc(f[k])}"></label>`).join('')}</div>
-<p id="wrong" role="status">${wrong(f) || PRIVATE}</p><button class="go p full" data-do="saveprofile"${wrong(f) || adding ? ' disabled' : ''}>Save</button></div>`;
+<p id="wrong" role="status">${wrong(f) || PRIVATE()}</p><button class="go p full" data-do="saveprofile"${wrong(f) || adding ? ' disabled' : ''}>Save</button></div>`;
   },
   day(f) {
     const c = visits(f.day), w = workout(f.day);
@@ -200,11 +233,50 @@ ${c.length ? panel('Climbs', count(c.length, 'climb'), list('Climbs', c.map(clim
   },
   backup() {
     const age = backupAge();
-    return `${bar('Back', 'Backup')}<div class="hero over" style="grid-template-columns:1fr"><div class="num">${age ?? '–'}</div><p class="wide">${age == null ? 'No backup yet' : (age === 1 ? 'day' : 'days') + ' since your last backup'}</p></div>
-<div class="sheet"><h2>Your journal lives only on this phone</h2><p style="margin-top:4px">Export makes one file with everything, pictures too. Keep it in Drive or iCloud, so a lost phone does not take your journal with it.</p>
+    return `${bar('Back', 'Backup')}<div class="hero over" style="grid-template-columns:1fr"><div class="num">${cloud.me ? cloud.waiting : age ?? '–'}</div><p class="wide">${cloud.me ? `change${cloud.waiting === 1 ? '' : 's'} waiting for signal` : age == null ? 'No backup yet' : (age === 1 ? 'day' : 'days') + ' since your last backup'}</p></div>
+<div class="sheet">${cloud.me ? '<h2>Your journal is saved online</h2><p style="margin-top:4px">It also stays on this phone, so you can log without signal. Climb photos are only on this phone: Export makes a file with everything, photos too.</p>' : '<h2>Your journal lives only on this phone</h2><p style="margin-top:4px">Export makes one file with everything, pictures too. Keep it in Drive or iCloud, so a lost phone does not take your journal with it.</p>'}
 <div class="items across"><div><span>${count(s.climbs.length, 'climb')}</span><span class="sub">In your journal</span></div><div><span>${count(workouts(), 'workout')}</span><span class="sub">In your journal</span></div></div>
 ${installed ? '' : '<button class="link" data-do="install">Put the app on your home screen</button>'}
 <div class="two"${installed ? ' style="margin-top:16px"' : ''}><button class="go" data-do="choosefile">Import</button><button class="go p" data-do="export">Export</button></div></div>`;
+  },
+  group(f) {
+    return `${bar('Cancel', f.join ? 'Join a group' : 'Start a group')}<div class="push"></div><div class="sheet">
+${s.prof.name ? '' : `${lab('Your name')}<input type="text" id="name" autocomplete="given-name" aria-label="Your name" placeholder="What your friends call you" maxlength="20" value="${esc(f.name)}">`}
+${f.join ? `${lab('Code from a friend')}<input type="text" id="invite" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Code from a friend" placeholder="KT7 4QM" maxlength="9" value="${esc(f.invite)}">` : ''}
+<p${f.join || !s.prof.name ? '' : ' style="margin-top:4px"'}>Your group sees your name, picture, climbs and training. Notes and measurements are saved online too, but only for you. Climb photos stay on this phone.</p><button class="go p full" data-do="enter"${ready(f) ? '' : ' disabled'}>${busy ? 'One moment' : f.join ? 'Join group' : 'Start group'}</button></div>`;
+  },
+  bring(f) {
+    return `${bar('Cancel', 'Your account')}<div class="push"></div><div class="sheet">
+${lab('Recovery code')}<input type="text" id="code" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Recovery code" placeholder="ACDE FGHJ KMNP QRTU" maxlength="24" value="${esc(f.code)}">
+<p>It is in Friends, Sharing on your old phone. Your journal and your group move here, and the old phone is signed out. Climb photos do not move.</p><button class="go p full" data-do="recover"${ready(f) ? '' : ' disabled'}>${busy ? 'One moment' : 'Bring my account here'}</button></div>`;
+  },
+  recovery() {
+    return `${bar('Done', 'Recovery code')}<div class="hero over" style="grid-template-columns:1fr"><div class="num code long">${cloud.spaced(cloud.restore, 4).replace(/^(.{9}) /, '$1<br>')}</div></div>
+<div class="sheet"><h2>Keep this code somewhere safe</h2><p style="margin-top:4px">If you lose this phone, the code brings your journal and group to the next one. There is no other way back in. Whoever has it can open your account, so keep it to yourself.</p>
+<div class="two" style="margin-top:16px"><button class="go" data-do="copy">Copy code</button><button class="go p" data-do="pop">I saved it</button></div></div>`;
+  },
+  invite() {
+    const until = cloud.me.until, old = until < Date.now();
+    return `${bar('Back', 'Invite friends')}<div class="hero over" style="grid-template-columns:1fr"><div class="num code"${old ? ' style="opacity:.5"' : ''}>${cloud.spaced(cloud.me.code, 3)}</div><p class="wide">${old ? 'This code no longer works' : 'Your group code'}</p></div>
+<div class="sheet"><h2>Send this to a friend</h2><ol class="steps"><li>They open the link and put the app on their home screen.</li><li>They open Friends and tap I have a code.</li><li>They type your group code.</li></ol>
+<p style="margin-top:16px">${old ? 'A code works for 7 days. Make a new one to invite someone.' : `The code works until ${new Date(until).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}. Anyone who has it can join.`}</p>${old ? '' : '<button class="link" data-do="newcode">Make a new code</button>'}<button class="go p full" style="margin-top:${old ? 16 : 0}px" data-do="${old ? 'newcode' : 'sendinvite'}"${busy ? ' disabled' : ''}>${old ? 'Make a new code' : 'Share invite'}</button></div>`;
+  },
+  sharing() {
+    const me = cloud.me, all = friends();
+    return `${bar('Back', me.group ? 'Sharing' : 'Account')}<div class="push"></div><div class="sheet">
+${lab('Friends see')}<div class="pickrow">${[['climbs', 'Climbs'], ['training', 'Training']].map(([k, l]) => act('share', k, me[k], l)).join('')}</div><p style="margin-top:8px">${me.climbs || me.training ? 'Notes, climb photos and body measurements always stay private.' : 'Your friends see only your name and picture.'}</p>
+${me.group ? `${lab('Your group', count(all.length + 1, 'member'))}${all.length ? `<div class="items sets people" role="region" tabindex="0" aria-label="Your group">${all.map(f => `<div><span>${esc(f.name)}</span>${me.owner ? `<button data-do="askkick:${f.id}" aria-label="Remove ${esc(f.name)} from the group">${CLOSE}</button>` : ''}</div>`).join('')}</div>` : ''}<button class="link" style="margin-top:0" data-do="askleave">Leave group</button>` : ''}
+${lab('Account')}<div class="two" style="margin:0"><button class="go" data-do="askaccount">Delete account</button><button class="go" data-do="recovery">Recovery code</button></div></div>`;
+  },
+  friend(f) {
+    const p = pal(f.id), name = esc(p.name), tr = s.half, seen = tr ? p.training : p.climbs;
+    const a = analyse(s.climbs, s.sets)[tr ? 'zones' : 'tags'], b = analyse(p.j.climbs, p.j.sets)[tr ? 'zones' : 'tags'], theirs = tr ? pullUps(p.j.sets, s.now) : months(p.j.climbs, s.now), mine = tr ? pullUps(s.sets, s.now) : months(s.climbs, s.now), show = tr ? plus : grade;
+    const [theirTop, myTop] = [p.j, s].map(j => show(tr ? pullUp(j.sets) : highest(j.climbs)));
+    return `<div class="bar over"><button data-do="pop">Back</button></div><div class="page" style="padding-bottom:12px"><div class="head over" style="padding-top:0"><div><h1>${name}</h1><p class="sub">${shown(p)}</p></div>
+<div class="toggle">${['Climbing', 'Training'].map((l, i) => `<button data-do="half:${i}" aria-pressed="${tr === i}">${l}</button>`).join('')}</div></div>
+${seen ? `<div class="marks up vs over"><div><p class="sub">${tr ? 'Pull-ups, best set in kg' : 'Highest sent'}</p><div class="num${theirTop.length > 3 ? ' long' : ''}">${theirTop}</div></div><div><p class="sub">You</p><div class="k">${myTop}</div></div></div>
+${panel(tr ? 'Sets by zone' : 'Climbs by style', `<span class="key"><i></i><span class="cut">${name}</span><i class="you"></i>You</span>`, web(a.map((x, i) => ({ name: x.name, n: x.count, f: b[i].count })), (tr ? 'Sets by zone' : 'Climbs by style') + ', last 8 weeks', name), 'radar')}
+<div class="panel chart slim"><h2>${tr ? pullTrend(theirs) : trend(theirs)}</h2>${duo(name, theirs, mine, show, tr ? v => Math.max(0, v ?? 0) : v => v == null ? 0 : v + 1, tr ? 'Best pull-up set each month' : 'Highest grade sent each month')}</div>` : `<div class="push"></div><div class="panel"><h2>${name} keeps this private</h2><p class="empty" style="padding:4px 0 0">You see only what your friends choose to share.</p></div>`}</div>`;
   },
   install(f) {
     const steps = f.os ? ['Open the browser menu.', 'Choose Install app or Add to Home screen.', 'Open the journal from its new icon.'] : ['Tap Share in Safari.', 'Choose Add to Home Screen.', 'Open the journal from its new icon.'];
@@ -215,11 +287,16 @@ ${f.os && installPrompt ? '<div class="two" style="margin-top:20px"><button clas
   }
 };
 
+/* what has to be typed before the sheet can go on */
+const ready = f => !busy && (f.t === 'bring' ? cloud.plain(f.code).length === 16 : (s.prof.name || f.name.trim()) && (!f.join || cloud.plain(f.invite).length === 6));
+
 /* The photo stays outside .ui, so a redraw never reloads it and the climb can animate. */
 const height = g => .66 - .24 * (Math.min(17, g) / 17) ** .7;
 function draw(up) {
   while (top()?.t === 'day' && !visits(top().day).length && !workout(top().day).length) s.over.pop();
-  const key = ui.contains(document.activeElement) && document.activeElement.dataset.do, y = [...ui.querySelectorAll('.list,.sheet')].map(e => e.scrollTop), f = top(), zoom = f && !['day', 'install'].includes(f.t);
+  const gone = { friend: f => !cloud.me?.group || !pal(f.id), invite: () => !cloud.me?.group, sharing: () => !cloud.me, recovery: () => !cloud.me };
+  while (gone[top()?.t]?.(top())) s.over.pop(); // a friend who left, or an account that moved
+  const key = ui.contains(document.activeElement) && document.activeElement.dataset.do, y = [...ui.querySelectorAll('.list,.sheet')].map(e => e.scrollTop), f = top(), zoom = f && !['day', 'install', 'friend'].includes(f.t);
   phone.classList.toggle('climb', !!zoom);
   if (zoom) scene.style.setProperty('--y', height(f.t === 'climb' ? f.g : f.t === 'ex' ? 2 + 2 * s.sets.filter(x => x.ex === f.ex && x.day === f.day).length : f.t === 'target' ? 2 + 2 * f.sets : f.t === 'plan' ? 2 + 2 * f.items.length : 6));
   ui.innerHTML = `<div class="ui"${s.ask ? ' inert' : ''}>${f ? OVER[f.t](f) : `<div class="page">${VIEW[s.view]()}</div><nav class="tabs">${Object.keys(ICON).map(k => `<button data-do="tab:${k}"${k === s.view ? ' aria-current="page"' : ''}>${svg(ICON[k])}${k}</button>`).join('')}</nav>`}
@@ -243,7 +320,7 @@ function commit(before) {
   if (now === shot) return;
   shot = now;
   if (before && s.toast === before) s.toast = null;
-  store.save(records).then(() => navigator.storage?.persist?.()).catch(() => { shot = null; toast('Not saved. Free some space on this phone, then try again.'); if (!typing()) draw(); });
+  store.save(records).then(() => { cloud.sync(); return navigator.storage?.persist?.(); }).catch(() => { shot = null; toast('Not saved. Free some space on this phone, then try again.'); if (!typing()) draw(); });
 }
 
 /* pictures are made smaller before they are kept; this also drops the place they were taken */
@@ -276,8 +353,50 @@ async function sendBackup() {
   return true;
 }
 
+/* what the group sees of this person; the picture goes up small */
+const person = () => ({ key: s.prof.name + '|' + s.prof.photo, name: s.prof.name, face: async () => { const b = blobs.get(s.prof.photo); return b ? asText(await shrink(b, 192)) : null; } });
+/* something that needs the server: one at a time, and what went wrong is said on screen */
+function online(work, then) {
+  if (busy) return;
+  busy = 1; let up;
+  work().then(v => { up = then(v); }).catch(e => toast(e.message)).finally(() => { busy = 0; commit(); draw(up); sync(); });
+}
+/* news from the server redraws only the screens that show it */
+const changed = () => { if (!typing() && (top() ? ['friend', 'sharing', 'invite', 'recovery', 'backup'].includes(top().t) : ['Friends', 'Profile'].includes(s.view))) { draw(); sync(); } };
+
 const ACT = {
-  tab(v) { s.view = v; return 1; },
+  tab(v) { s.view = v; if (v === 'Friends') cloud.sync(); return 1; },
+  group(v) { return open({ t: 'group', join: v === 'join', name: '', invite: '' }); }, bring() { return open({ t: 'bring', code: '' }); },
+  enter() {
+    const f = top(), name = s.prof.name || f.name.trim();
+    online(() => cloud.join(f.join ? f.invite : '', name), () => { s.prof.name = name; s.view = 'Friends'; s.over = f.join ? [{ t: 'recovery' }] : [{ t: 'invite' }, { t: 'recovery' }]; toast(f.join ? 'You joined the group' : 'Group started'); cloud.sync(); return 1; });
+  },
+  /* the account's journal comes in; what only this phone has is kept, unless it was deleted on the other one */
+  recover() {
+    const f = top();
+    online(() => cloud.recover(f.code), d => {
+      const theirs = goodRecords(d.records), known = new Set([...theirs.map(r => r.id), ...d.gone]), all = [...theirs, ...toRecords(s).filter(r => !known.has(r.id))], next = fromRecords(all), pic = next.prof.photo, add = new Map();
+      if (d.face && pic && !blobs.has(pic)) { add.set(pic, asBlob(d.face)); addPhoto(pic, add.get(pic)); }
+      Object.assign(s, next, { over: [], view: 'Friends' }); redate();
+      const records = toRecords(s); shot = JSON.stringify(records);
+      store.save(records, add).then(() => cloud.sync(), () => { shot = null; toast('Not saved. Free some space on this phone, then try again.'); draw(); });
+      toast('Your journal is here'); return 1;
+    });
+  },
+  friend(v) { return open({ t: 'friend', id: v }); }, half(v) { s.half = +v; return 1; }, invite() { return open({ t: 'invite' }); }, sharing() { return open({ t: 'sharing' }); }, recovery() { return open({ t: 'recovery' }); },
+  copy() { navigator.clipboard.writeText(cloud.spaced(cloud.restore, 4)).then(() => toast('Code copied'), () => toast('Not copied. Write it down instead.')).then(() => draw()); },
+  sendinvite() {
+    const url = location.origin + location.pathname, text = `Join my climbing group. Open the link, put the app on your home screen, then go to Friends, I have a code: ${cloud.spaced(cloud.me.code, 3)}`;
+    (navigator.share ? navigator.share({ text, url }) : navigator.clipboard.writeText(text + ' ' + url).then(() => toast('Invite copied'))).catch(e => { if (e.name !== 'AbortError') toast('Not shared. Send the link and the code yourself.'); }).then(() => draw());
+  },
+  newcode() { online(cloud.newCode, () => toast('The old code no longer works')); },
+  share(v) { const m = cloud.me, x = { climbs: m.climbs, training: m.training, [v]: !m[v] }; online(() => cloud.share(x.climbs, x.training), () => { }); },
+  askkick(v) { s.who = v; s.ask = { title: `Remove ${esc(pal(v).name)}?`, text: 'You stop seeing each other’s climbs. They can come back with a new code.', no: 'Keep them', yes: 'Remove', then: 'kick' }; },
+  kick() { const { name } = pal(s.who); online(() => cloud.remove(s.who), () => toast(name + ' removed')); },
+  askleave() { s.ask = { title: 'Leave this group?', text: 'You stop seeing each other’s climbs. Your own journal stays as it is.', no: 'Stay', yes: 'Leave', then: 'leavegroup' }; },
+  leavegroup() { online(cloud.leave, () => { s.over = []; toast('You left the group'); return 1; }); },
+  askaccount() { s.ask = { title: 'Delete your account?', text: 'This removes your online copy and takes you out of the group, for good. The journal on this phone stays.', no: 'Keep it', yes: 'Delete', then: 'delaccount' }; },
+  delaccount() { online(cloud.deleteAccount, () => { s.over = []; toast('Account deleted. Your journal stays on this phone.'); return 1; }); },
   profile() { return open({ t: 'profile', ...s.prof }); },
   saveprofile() { const f = top(), b = JSON.parse(keep()); b.over.pop(); s.prof = { name: f.name.trim(), ...Object.fromEntries(Object.keys(BODY).map(k => [k, clean(f[k])])), photo: f.photo }; s.over.pop(); toast('Profile saved', JSON.stringify(b)); return 1; },
   leave() { s.over.pop(); return 1; },
@@ -331,13 +450,13 @@ const ACT = {
   day(v) { return open({ t: 'day', day: daysBetween(v, s.now) }); },
   backup() { backupFile = makeBackup(); backupFile.catch(() => { }); return open({ t: 'backup' }); }, // made ahead: Share has to open right after the tap
   export() { sendBackup().then(ok => { if (!ok) return; s.backup = Date.now(); toast('Backup made'); commit(); draw(); }).catch(() => { toast('The backup could not be made. Try again.'); draw(); }); },
-  choosefile() { picker.value = ''; picker.click(); },
+  photo() { camera.value = ''; camera.click(); }, choosefile() { picker.value = ''; picker.click(); },
   import() {
     const b = keep(), { records, photos } = incoming, add = new Map(Object.entries(photos).map(([id, url]) => [id, asBlob(url)]));
     for (const [id, blob] of add) addPhoto(id, blob);
     Object.assign(s, fromRecords(records), { over: [], backup: Date.now() }); incoming = null; redate();
     const all = toRecords(s); shot = JSON.stringify(all);
-    store.save(all, add).catch(() => boot('Not imported. Free some space on this phone, then try again.'));
+    store.save(all, add).then(() => cloud.sync(), () => boot('Not imported. Free some space on this phone, then try again.'));
     toast('Backup imported', b); return 1;
   },
   install() { return open({ t: 'install', os: +!/iPhone|iPad|Macintosh/.test(navigator.userAgent) }); }, os(v) { top().os = +v; },
@@ -363,18 +482,19 @@ function listen() {
     redate(); const up = ACT[k](v); commit(before); draw(up);
     if (k === 'addset') { const l = ui.querySelector('.sets'); l.scrollTop = l.scrollHeight; }
     if (k === 'pex') ui.querySelector('.strip [aria-pressed=true]').scrollIntoView({ inline: 'center', block: 'nearest' });
-    if (['note', 'custom'].includes(k)) ui.querySelector('#note,#name').focus();
+    if (['note', 'custom', 'group', 'bring'].includes(k)) ui.querySelector('#note,.sheet input[type=text]')?.focus();
     sync();
   });
   ui.addEventListener('input', e => {
-    const f = top(), k = e.target.id; if (k === 'photo') return;
+    const f = top(), k = e.target.id;
     f[k] = e.target.value;
     if (f.t === 'plan') f.dirty = 1;
+    if (['group', 'bring'].includes(f.t)) ui.querySelector('.go.p').disabled = !ready(f);
     if (f.t === 'pick') ui.querySelector('[data-do=addex]').disabled = !(f.name.trim() && f.zone != null);
-    if (f.t === 'profile') { f.dirty = 1; const w = wrong(f); ui.querySelector('#wrong').textContent = w || PRIVATE; ui.querySelector('.go').disabled = !!w || adding > 0; }
+    if (f.t === 'profile') { f.dirty = 1; const w = wrong(f); ui.querySelector('#wrong').textContent = w || PRIVATE(); ui.querySelector('.go').disabled = !!w || adding > 0; }
   });
-  ui.addEventListener('change', async e => {
-    const f = top(), file = e.target.id === 'photo' && e.target.files[0]; if (!file) return;
+  camera.addEventListener('change', async () => {
+    const f = top(), file = camera.files[0]; if (!file || !['climb', 'profile'].includes(f?.t)) return;
     adding++; draw();
     try { const blob = await shrink(file, f.t === 'profile' ? 480 : 1280), id = uid(); await store.save(toRecords(s), new Map([[id, blob]])); addPhoto(id, blob); f.photo = id; if (f.t === 'profile') f.dirty = 1; }
     catch { toast('This picture could not be added. Try another one.'); }
@@ -384,20 +504,23 @@ function listen() {
     const file = picker.files[0]; if (!file) return;
     try {
       incoming = readBackup(await file.text()); const r = incoming.records, n = t => r.filter(x => x.type === t);
-      s.ask = { title: 'Replace your whole journal?', text: `This backup has ${count(n('climb').length, 'climb')} and ${count(new Set(n('set').map(x => x.date)).size, 'workout')}. It takes the place of everything on this phone.`, no: 'Keep mine', yes: 'Replace', then: 'import' };
+      s.ask = { title: 'Replace your whole journal?', text: `This backup has ${count(n('climb').length, 'climb')} and ${count(new Set(n('set').map(x => x.date)).size, 'workout')}. It takes the place of everything on this phone${cloud.me ? ' and online, and your friends see the change' : ''}.`, no: 'Keep mine', yes: 'Replace', then: 'import' };
     } catch (x) { toast(x.message); }
     draw(); sync();
   });
   addEventListener('keydown', e => { if (e.key === 'Escape' && (s.ask || s.over.length)) { draw(ACT[s.ask ? 'no' : 'pop']()); sync(); } });
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (top()?.t === 'install') draw(); });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && s.now !== localDate()) { redate(); if (!typing()) draw(); } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (s.now !== localDate()) { redate(); if (!typing()) draw(); } if (!busy) cloud.refresh().catch(() => { }).then(cloud.sync); } });
+  addEventListener('online', () => cloud.sync());
+  // shortcut: asks every 8 seconds while Friends is open, fine for one group; a live channel when there are many
+  setInterval(() => { if (document.visibilityState === 'visible' && s.view === 'Friends' && !busy) cloud.sync(); }, 8000);
 }
 
 async function boot(message) {
   const { records, photos } = await store.load();
   for (const url of photoUrl.values()) URL.revokeObjectURL(url);
   photoUrl = new Map(); blobs = new Map();
-  s = { ...fromRecords(records), view: 'Today', over: [], prog: 0, pex: null, ask: null, toast: null };
+  s = { ...fromRecords(records), view: 'Today', over: [], prog: 0, half: 0, pex: null, ask: null, toast: null };
   for (const [id, blob] of photos) addPhoto(id, blob);
   redate(); shot = JSON.stringify(toRecords(s));
   const used = usedPhotos(); store.dropPhotos([...photos.keys()].filter(id => !used.has(id))).catch(() => { }); // left over from climbs that were not saved
@@ -405,5 +528,5 @@ async function boot(message) {
   else if (!records.length && !installed && matchMedia('(pointer:coarse)').matches) ACT.install();
   draw(1);
 }
-boot().then(listen).catch(() => { ui.innerHTML = `<div class="page">${head('Climbing journal', '')}<div class="push"></div><div class="panel" style="margin-bottom:12px"><h2>Your journal cannot be opened</h2><p>This browser does not let the app keep data. Private windows do this. Open the app in a normal window, or from its icon.</p></div></div>`; });
+cloud.start({ person, changed }).catch(() => { }).then(() => boot()).then(() => { listen(); cloud.sync(); }).catch(() => { ui.innerHTML = `<div class="page">${head('Climbing journal', '')}<div class="push"></div><div class="panel" style="margin-bottom:12px"><h2>Your journal cannot be opened</h2><p>This browser does not let the app keep data. Private windows do this. Open the app in a normal window, or from its icon.</p></div></div>`; });
 navigator.serviceWorker?.register('sw.js').catch(() => { });

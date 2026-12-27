@@ -37,7 +37,7 @@ h1{font-size:25px;line-height:1.15}
 h2{font-size:16px;line-height:1.25;letter-spacing:0}
 .sub{color:var(--ink2);font-size:13px}.over .sub{color:inherit}
 .panel{border-radius:16px;padding:16px;display:flex;flex-direction:column}
-.panel header{display:flex;justify-content:space-between;align-items:baseline}
+.panel header{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 .items{display:grid;gap:16px;margin-top:12px;align-content:start}
 .items span{display:block}
 
@@ -143,11 +143,11 @@ button.row{width:100%;min-height:48px;text-align:left;grid-template-columns:52px
 .page>.me{gap:12px;padding:12px 16px}.who{display:flex;align-items:center;gap:12px}.who h2{font-size:21px;line-height:1.2}
 .face{flex:none;display:grid;place-items:center;width:60px;height:60px;border-radius:50%;background:var(--fill) center/cover}
 .me dl{display:grid;grid-template-columns:repeat(3,1fr);margin:0}.me dd{margin:0;font:600 20px/1.2 "Mona Sans",system-ui,sans-serif;font-stretch:112.5%}.me small{font:400 13px "Hanken Grotesk",system-ui,sans-serif;color:var(--ink2)}
-.pic{position:relative;cursor:pointer;border-radius:16px;color:var(--mark);font-weight:500}.pic input{position:absolute;width:1px;height:1px;opacity:0}.pic svg{color:var(--ink)}
+.pic{text-align:left;border-radius:16px;color:var(--mark);font-weight:500}.pic svg{color:var(--ink)}
 .body{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}.body span{display:block;margin-bottom:8px;font-size:13px;color:var(--ink2)}.body b{font:600 14px "Mona Sans",system-ui,sans-serif;color:var(--ink)}
 .tabs{grid-template-columns:repeat(5,1fr);padding:2px}
 input[type=text]{width:100%;height:48px;margin-bottom:8px;padding:0 12px;font:inherit;font-size:16px;color:inherit;background:var(--fill);border:0;border-radius:10px}
-input[type=text]::placeholder{color:var(--ink2);opacity:1}input:focus-visible,label:focus-within{outline:3px solid var(--mark);outline-offset:2px}
+input[type=text]::placeholder{color:var(--ink2);opacity:1}input:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
 .sheet p{color:var(--ink2)}
 .wide{grid-column:1/-1;margin-top:4px;font-size:15px}
 .num.kg{font-size:76px;line-height:1.2}
@@ -156,8 +156,22 @@ input[type=text]::placeholder{color:var(--ink2);opacity:1}input:focus-visible,la
 .sets button{display:grid;place-items:center;width:48px;height:48px;margin-right:-14px}.sets svg{width:16px;height:16px}
 .links{display:flex;justify-content:space-between}
 .noted{display:grid;grid-template-columns:1fr 52px;gap:8px;margin-top:8px}.noted textarea{margin:0}
-.noted label{display:grid;place-items:center;height:52px;border-radius:10px;background:var(--fill) center/cover;cursor:pointer}
-.noted input{position:absolute;width:1px;height:1px;opacity:0}
+.noted button{display:grid;place-items:center;height:52px;border-radius:10px;background:var(--fill) center/cover}
+.num.code{font:600 min(60px,15cqw)/1.2 "Mona Sans",system-ui,sans-serif;font-stretch:112.5%;letter-spacing:.02em}.num.code.long{font-size:min(40px,10.5cqw)}
+.page>.latest{flex:1 1 148px;min-height:148px}
+.page>.sent:has(.crew){flex:0 1 auto;min-height:0}
+/* a small group fills the panel, a big one scrolls */
+.list.crew{flex:0 1 auto;min-height:0;gap:0;margin-top:4px;padding-bottom:8px;grid-auto-rows:minmax(48px,68px);-webkit-mask:none;mask:none}
+.list.crew:has(>:nth-child(6)){padding-bottom:28px;-webkit-mask:linear-gradient(#000 calc(100% - 28px),transparent);mask:linear-gradient(#000 calc(100% - 28px),transparent)}
+.mate{display:grid;grid-template:100%/52px 1fr auto;align-items:center;gap:12px;text-align:left}.mate .face{display:grid;justify-self:center;width:auto;height:calc(100% - 10px);max-height:52px;aspect-ratio:1}
+.mate b,.mate .face{font:600 17px/1.25 "Mona Sans",system-ui,sans-serif;font-stretch:112.5%}.mate>b{font-size:24px;text-align:right}
+#invite:not(:placeholder-shown),#code:not(:placeholder-shown){text-transform:uppercase}
+.sub.on{color:var(--mark);font-weight:600}
+.sets.people div{grid-template-columns:1fr 48px}
+.vs .num{color:inherit}.vs .k{color:var(--hot);line-height:min(66px,9cqh)}
+.key{display:flex;align-items:center;gap:6px}.key i{width:14px;border-top:3px dashed var(--ink)}.key .you{margin-left:8px;border-top:3px solid var(--hot)}
+.cut,.head h1,.mate b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cut{max-width:8em}.head .toggle,.minis,.panel header h2{flex:none}
+.months.duo i{align-self:stretch;display:flex;align-items:flex-end;gap:3px}.months.duo i u{width:8px;min-height:4px;background:var(--ink)}.months.duo i .you{background:var(--hot)}
 .steps{margin:12px 0 0;padding:0;list-style:none;counter-reset:n;display:grid;gap:16px}
 .steps li{display:grid;grid-template-columns:32px 1fr;counter-increment:n}
 .steps li::before{content:counter(n);font:600 16px/1.3 "Mona Sans",system-ui,sans-serif;font-stretch:112.5%}
@@ -172,12 +186,13 @@ input[type=text]::placeholder{color:var(--ink2);opacity:1}input:focus-visible,la
 .web svg{width:calc(var(--r)*2);height:calc(var(--r)*2);transform:translate(-50%,-50%);overflow:visible;stroke:var(--mute);stroke-width:1}
 .web svg *{vector-effect:non-scaling-stroke}.web svg polygon,.web path{opacity:.6}
 .web svg .mine{opacity:1;stroke:var(--hot);stroke-width:2.5;fill:var(--hot);fill-opacity:.3}
+.web svg .theirs{opacity:1;stroke:var(--ink);stroke-width:2.5;stroke-dasharray:6 3;stroke-linecap:butt;fill:var(--ink);fill-opacity:.12}
 .web span{white-space:nowrap;text-align:center;transform:translate(calc(-50% + var(--x)*(var(--r) + 6px) + var(--x)*50%),calc(-50% + var(--y)*(var(--r) + 6px) + var(--y)*50%))}
 .web:has(small)>*{--r:min(50cqh - 36px,50cqw - 66px)}.web small{display:block;font-size:12px;color:var(--ink2)}
 .web .weak,.web .weak small{color:light-dark(#742f08,#ff8b3d);font-weight:600}
 .page>.brief{display:grid;gap:0 32px;padding:12px 16px}
 .brief p{display:flex;justify-content:space-between;align-items:baseline;margin-top:4px}
-@container(max-height:720px){.web{font-size:12px}.slim u{display:none!important}.page>.slim{flex:none}.slim .months div{grid-template-rows:auto auto}.page>.radar{flex:1 0 168px}}
+@container(max-height:720px){.web{font-size:12px}.slim u,.slim .duo i{display:none!important}.page>.slim{flex:none}.slim .months div{grid-template-rows:auto auto}.page>.radar{flex:1 0 168px}}
 .push{flex:1}.push+.sheet{max-height:calc(100% - 60px)}
 
 @media(min-width:600px){.phone{width:390px;height:min(844px,calc(100% - 32px));border-radius:44px;box-shadow:0 24px 60px rgb(6 18 15/.28)}}

@@ -1,6 +1,6 @@
 /* Keeps the whole app on the phone, so it opens without signal. `node stamp.mjs` writes the version from the files themselves. */
-const VERSION = '081dbc3975';
-const FILES = ['./', 'app.js', 'logic.js', 'store.js', 'style.css', 'mountain.jpg', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const VERSION = '24bbe1a619';
+const FILES = ['./', 'app.js', 'logic.js', 'store.js', 'cloud.js', 'style.css', 'mountain.jpg', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 const APP = 'app-' + VERSION, FONTS = 'fonts';
 
 self.addEventListener('install', e => {

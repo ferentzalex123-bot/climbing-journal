@@ -1,6 +1,6 @@
 /* The journal on this phone: records and pictures in IndexedDB. Only what changed is written, with the time it changed;
    a removed record stays behind as a marker, so a later sync can remove it online too. */
-let db, saved = new Map(), busy = Promise.resolve();
+let db, saved = new Map(), busy = Promise.resolve(), last = 0;
 const done = tx => new Promise((ok, no) => { tx.oncomplete = () => ok(); tx.onabort = tx.onerror = () => no(tx.error || Error('Not saved')); });
 const all = req => new Promise((ok, no) => { req.onsuccess = () => ok(req.result); req.onerror = () => no(req.error); });
 
@@ -14,6 +14,9 @@ async function open() {
   return db;
 }
 
+/* everything as it is written, removal markers and times of change too */
+export const raw = async () => all((await open()).transaction('records').objectStore('records').getAll());
+
 export async function load() {
   const tx = (await open()).transaction(['records', 'photos']), p = tx.objectStore('photos');
   const [records, ids, blobs] = await Promise.all([all(tx.objectStore('records').getAll()), all(p.getAllKeys()), all(p.getAll())]);
@@ -26,7 +29,8 @@ export async function load() {
 export function save(records, photos = new Map()) {
   const next = new Map(records.map(r => [r.id, JSON.stringify(r)]));
   return busy = busy.catch(() => { }).then(async () => {
-    const put = [...next].filter(([id, json]) => saved.get(id) !== json), gone = [...saved.keys()].filter(id => !next.has(id)), updated = Date.now();
+    last = Math.max(Date.now(), last + 1); // two changes never share a time, or the second would look already sent
+    const put = [...next].filter(([id, json]) => saved.get(id) !== json), gone = [...saved.keys()].filter(id => !next.has(id)), updated = last;
     if (!put.length && !gone.length && !photos.size) return;
     const tx = (await open()).transaction(['records', 'photos'], 'readwrite', { durability: 'strict' }), end = done(tx), store = tx.objectStore('records');
     for (const [, json] of put) store.put({ ...JSON.parse(json), updated });
