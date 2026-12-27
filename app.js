@@ -19,7 +19,7 @@ const ago = o => o === 0 ? 'Today' : o === 1 ? 'Yesterday' : o < 14 ? o + ' days
 const since = d => d == null ? 'Never' : d === 0 ? 'Today' : d < 14 ? d + ' d ago' : Math.floor(d / 7) + ' wk ago';
 const $ = q => document.querySelector(q), phone = $('.phone'), ui = $('.ui'), scene = $('.scene'), picker = $('#backup-file'), camera = $('#photo-file'); // outside .ui, or a redraw while the phone's own picker is open would lose the choice
 const installed = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
-const boxed = !installed && /; wv\)|FBAN|FBAV|Instagram|iP(hone|ad)(?!.*Safari)/.test(navigator.userAgent); // a page opened inside another app, which cannot install anything
+const boxed = !installed && /; wv\)|FBAN|FBAV|Instagram|iP(hone|ad)(?!.*Safari)|(Cr|Fx|Edg)iOS|GSA\/|OPT\/|DuckDuckGo/.test(navigator.userAgent); // a page opened inside another app, or on an iPhone in another browser than Safari
 
 /* s: the journal, plus what is on screen. Climbs and sets also carry `day`, counted back from today, and `n` or `zone`; redate() fills them in. */
 let s, timer, clock = 0, shot, backupFile, incoming, installPrompt, photoUrl = new Map(), adding = 0, busy = 0, crew = {}; // adding: pictures still being made smaller, saving waits for them; busy: waiting for the server
@@ -284,15 +284,15 @@ ${panel(tr ? 'Sets by zone' : 'Climbs by style', `<span class="key"><i></i><span
   },
   install(f) {
     const share = svg('<path d="M12 15V3M8 6.5 12 3l4 3.5M8 10H6v11h12V10h-2"/>'), dots = svg('<path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3.5"/>'), add = svg('<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/>');
-    const last = ['Open the journal from its new icon.', ''], browser = f.os ? 'Chrome' : 'Safari';
-    const steps = boxed ? [['Tap Copy link.', ''], [`Open ${browser} and paste the link.`, ''], ['Tap Install there.', '']]
-      : f.os ? [['Open the browser menu.', dots], ['Tap Install app or Add to Home screen.', add], last]
-      : [['Tap Share in Safari. On newer iPhones, tap the three dots first.', share], ['Scroll down, tap Add to Home Screen, then Add.', add], last];
-    const how = boxed || f.how && !(f.os && installPrompt);
+    const list = a => `<ol class="steps">${a.map(([x, icon = '']) => `<li><span>${x}</span>${icon}</li>`).join('')}</ol>`, copy = '<button class="go" data-do="copylink">Copy link</button>', prompt = f.os && installPrompt;
+    const [title, text, body] = f.done ? ['Installed', 'Close this page and open Climbing from your home screen. The icon can take a few seconds to show up.', '']
+      : f.os ? boxed ? ['Open this page in Chrome', 'It cannot be installed from inside another app.', list([['Tap Copy link.'], ['Open Chrome and paste the link.'], ['Tap Install there.']]) + '<button class="go p full" data-do="copylink">Copy link</button>']
+        : ['Install the app', 'It opens full screen from its own icon and works offline.', f.how && !prompt ? list([['Open the browser menu.', dots], ['Tap Install app or Add to Home screen.', add], ['Open Climbing from its new icon.']]) : '<button class="go p full" data-do="getapp">Install</button>']
+      : boxed || f.help ? ['Open this page in Safari', boxed ? 'On an iPhone the app installs only from Safari.' : 'Add to Home Screen is missing in private tabs and in pages opened inside another app.', (boxed ? '<p style="margin-top:12px">Tap Open in Safari. If nothing happens, copy the link and paste it in Safari.</p>' : list([['Tap Open in Safari. If nothing happens, copy the link and paste it in Safari.'], ['Still missing? Scroll to the end of the Share list, tap Edit Actions and add it.']])) + `<div class="two" style="margin-top:16px">${copy}<button class="go p" data-do="safari">Open in Safari</button></div>`]
+      : ['Add it to your home screen', 'iPhones install web apps from Safari’s own Share menu.', list([['Tap <b>Share</b> in Safari’s bar. If you don’t see it, tap the three dots first.', share], ['Scroll down and tap <b>Add to Home Screen</b>.', add], ['Tap <b>Add</b>, then open Climbing from its new icon.']]) + '<button class="link full" style="margin-top:8px" data-do="nohome">I can’t find Add to Home Screen</button>'];
     return `<div class="page" style="padding-bottom:12px">${head('Climbing journal', 'Log climbs between attempts, even offline.')}<div class="push"></div>
-<div class="panel">${f.done ? '<h2>Installed</h2><p class="sub" style="font-size:15px;margin-top:4px">Close this page and open Climbing from your home screen. The icon can take a few seconds to show up.</p>' : `<h2>${boxed ? `Open this page in ${browser}` : 'Install the app'}</h2><p class="sub" style="font-size:15px;margin:4px 0 12px">${boxed ? 'Apps cannot be installed from inside a chat or social app.' : f.os ? 'It opens full screen from its own icon and works offline.' : 'Do this before your first climb: the installed app keeps its own data.'}</p>
-<div class="pickrow">${['iPhone', 'Android'].map((l, i) => act('os', i, f.os === i, l)).join('')}</div>${how ? `<ol class="steps" aria-live="polite">${steps.map(([x, icon]) => `<li>${x}${icon}</li>`).join('')}</ol>` : ''}
-${boxed ? '<button class="go p full" data-do="copylink">Copy link</button>' : how ? '' : '<button class="go p full" data-do="getapp">Install</button>'}`}<button class="link full" style="margin-top:8px" data-do="pop">${f.done ? 'Continue in the browser' : 'Continue without installing'}</button></div></div>`;
+<div class="panel" aria-live="polite"><h2>${title}</h2><p class="sub" style="font-size:15px;margin:4px 0 ${f.done ? 0 : 12}px">${text}</p>${f.done ? '' : `<div class="pickrow">${['iPhone', 'Android'].map((l, i) => act('os', i, f.os === i, l)).join('')}</div>`}
+${body}<button class="link full" style="margin-top:${f.os || f.help || boxed ? 8 : 0}px" data-do="pop">${f.done ? 'Continue in the browser' : 'Continue without installing'}</button></div></div>`;
   }
 };
 
@@ -468,9 +468,10 @@ const ACT = {
     store.save(all, add).then(() => cloud.sync(), () => boot('Not imported. Free some space on this phone, then try again.'));
     toast('Backup imported', b); return 1;
   },
-  install() { return open({ t: 'install', os: +!/iPhone|iPad|Macintosh/.test(navigator.userAgent) }); }, os(v) { const f = top(); f.os = +v; f.how = 0; },
-  getapp() { // no page can install itself on an iPhone, so there the button shows the steps
-    const f = top(), p = installPrompt; if (!f.os || !p) { f.how = 1; return; }
+  install() { return open({ t: 'install', os: +!/iPhone|iPad|Macintosh/.test(navigator.userAgent) }); }, os(v) { const f = top(); f.os = +v; f.how = f.help = 0; }, nohome() { top().help = 1; },
+  safari() { location.href = 'x-safari-' + location.origin + location.pathname; }, // Apple does not document this address, so Copy link stays next to it
+  getapp() {
+    const f = top(), p = installPrompt; if (!p) { f.how = 1; return; }
     installPrompt = null; p.prompt(); p.userChoice.then(c => { if (c.outcome === 'accepted') f.done = 1; draw(); });
   },
   copylink() { navigator.clipboard.writeText(location.origin + location.pathname).then(() => toast('Link copied'), () => toast('Not copied. Ask for the link again and open it in your browser.')).then(() => draw()); },
