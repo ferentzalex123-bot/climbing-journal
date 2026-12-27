@@ -1,0 +1,409 @@
+import { WALL, HOLDS, MOVES, ZONES, EDGES, BODY, FORMAT, VERSION, localDate, daysBetween, attempts, bodyOk, analyse, highest, usualFlash, focus, months, trend, toRecords, fromRecords, blank, readBackup } from './logic.js';
+import * as store from './store.js';
+
+const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const PLUS = svg('<path d="M12 5v14M5 12h14"/>'), MINUS = svg('<path d="M5 12h14"/>'), CHECK = svg('<path d="m4 13 5 5L20 6"/>'), NEXT = svg('<path d="m8 4 8 8-8 8"/>'), CLOSE = svg('<path d="M5 5l14 14M19 5 5 19"/>'), CAMERA = svg('<path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/>');
+const ICON = {
+  Today: '<path fill="currentColor" stroke-width="2" d="M2.5 19.5 9.5 5l4.3 8 2.2-3 5.5 9.5z"/>',
+  Training: '<path fill="currentColor" stroke="none" d="M8.2 9.6h7.6a7 7 0 0 1 1.5 10.6c-.5.5-1 .8-1.7.8H8.4c-.7 0-1.2-.3-1.7-.8A7 7 0 0 1 8.2 9.6z"/><path stroke-width="2.6" d="M8.6 10.5 7.8 5.8C7.6 4.3 8.4 3.4 9.8 3.4h4.4c1.4 0 2.2.9 2 2.4l-.8 4.7"/>',
+  Progress: '<path stroke-width="4.6" d="M4.5 18.5v-3M12 18.5v-8M19.5 18.5v-13"/>',
+  Friends: '<g fill="currentColor" stroke="none"><circle cx="9" cy="7.8" r="4.1"/><path d="M1.5 20.5c0-4.3 3.1-7 7.5-7s7.5 2.7 7.5 7z"/><path d="M15.3 11.6a4.1 4.1 0 0 0 0-7.6 6.4 6.4 0 0 1 0 7.6zM18.7 20.5h3.8c0-3.8-2.2-6.3-5.6-6.9 1.2 1.7 1.8 4 1.8 6.9z"/></g>',
+  Profile: '<path fill="currentColor" fill-rule="evenodd" stroke="none" d="M12 1.8a10.2 10.2 0 1 0 0 20.4 10.2 10.2 0 0 0 0-20.4zM12 5.7a3.7 3.7 0 1 1 0 7.4 3.7 3.7 0 0 1 0-7.4zM5.8 17.9c1.1-2 3.4-3.2 6.2-3.2s5.1 1.2 6.2 3.2a8.6 8.6 0 0 1-12.4 0z"/>'
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const count = (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), tries = n => count(n, 'attempt');
+const date = o => { const d = new Date(); d.setDate(d.getDate() - o); return d; }, say = (o, f) => date(o).toLocaleDateString('en-GB', f);
+const short = o => say(o, { weekday: 'short', day: 'numeric', month: 'short' });
+const ago = o => o === 0 ? 'Today' : o === 1 ? 'Yesterday' : o < 14 ? o + ' days ago' : Math.floor(o / 7) + ' weeks ago';
+const since = d => d == null ? 'Never' : d === 0 ? 'Today' : d < 14 ? d + ' d ago' : Math.floor(d / 7) + ' wk ago';
+const $ = q => document.querySelector(q), phone = $('.phone'), ui = $('.ui'), scene = $('.scene'), picker = $('#backup-file');
+const installed = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
+
+/* s: the journal, plus what is on screen. Climbs and sets also carry `day`, counted back from today, and `n` or `zone`; redate() fills them in. */
+let s, timer, clock = 0, shot, backupFile, incoming, installPrompt, photoUrl = new Map(), adding = 0; // adding: pictures still being made smaller, saving waits for them
+const uid = () => crypto.randomUUID(), tick = () => clock = Math.max(Date.now(), clock + 1);
+const top = () => s.over[s.over.length - 1];
+function redate() {
+  const now = localDate(), shift = s.now ? daysBetween(s.now, now) : 0;
+  s.now = now;
+  if (s.todayDate !== now && s.today.length) s.today = [];
+  for (const c of s.climbs) { c.n = attempts(c); c.day = daysBetween(c.log.at(-1).date, now); }
+  for (const x of s.sets) { x.day = daysBetween(x.date, now); x.zone = s.ex[x.ex][1]; }
+  if (shift) for (const f of s.over) if (f.day) f.day += shift;
+}
+
+/* small pieces */
+const act = (k, l, on, label = l) => `<button data-do="${k}:${l}" aria-pressed="${on}">${label}${on ? CHECK : ''}</button>`;
+const step = (k, d, name, off) => `<button class="step" data-do="${k}:${d}" aria-label="${name}"${off ? ' disabled' : ''}>${d > 0 ? PLUS : MINUS}</button>`;
+const lab = (t, hint = '') => `<div class="lab"><h2>${t}</h2><span class="sub">${hint}</span></div>`;
+const row = (a, b, l, sub) => `<button class="row" data-do="${a}"><b>${b}</b><span><span>${l}</span><span class="sub">${sub}</span></span>${NEXT}</button>`;
+const bar = (back, t) => `<div class="bar over"><button data-do="pop">${back}</button><h1>${t}</h1></div>`;
+const head = (t, sub, right = '') => `<div class="head over"><div><h1>${t}</h1><p class="sub">${sub}</p></div>${right}</div>`;
+const big = (a, l) => `<button class="log" data-do="${a}"><span>${l}</span><i>${PLUS}</i></button>`;
+const list = (name, items, none) => items.length ? `<div class="items list" tabindex="0" role="region" aria-label="${name}">${items.join('')}</div>` : `<p class="empty">${none}</p>`;
+const panel = (t, right, body, kind = '') => `<div class="panel ${kind}"><header><h2>${t}</h2><span class="sub">${right}</span></header>${body}</div>`;
+const bars = (a, label) => { const m = Math.max(...a.map(x => x[1]), 1); return `<div class="months" style="grid-template-columns:repeat(${a.length},1fr)" role="img" aria-label="${label}">${a.map(([l, v, show], i) => `<div class="${i === a.length - 1 ? 'now' : ''}${v === m ? ' top' : ''}"><b>${show}</b><u style="--v:${v / m};min-height:4px"></u>${l}</div>`).join('')}</div>`; };
+/* spiderweb: one axis per style, distance from the middle is how often; weak ones are the coloured labels */
+const web = (axes, label) => {
+  const m = Math.max(...axes.map(a => a.n), 1), k = axes.length, xy = (i, r) => [Math.sin(i / k * 2 * Math.PI) * r, -Math.cos(i / k * 2 * Math.PI) * r], poly = f => axes.map((a, i) => xy(i, f(a)).map(v => v.toFixed(3)).join()).join(' ');
+  return `<div class="web" role="img" aria-label="${label}: ${axes.map(a => a.name + ' ' + a.n).join('; ')}"><svg viewBox="-1 -1 2 2">${[1, 2 / 3, 1 / 3].map(r => `<polygon points="${poly(() => r)}"/>`).join('')}${axes.map((a, i) => `<path d="M0 0L${xy(i, 1).join(' ')}"/>`).join('')}<polygon class="mine" points="${poly(a => a.n / m)}"/></svg>${axes.map((a, i) => { const [x, y] = xy(i, 1); return `<span class="${a.weak ? 'weak' : ''}" style="--x:${x.toFixed(3)};--y:${y.toFixed(3)}">${a.name}${a.sub ? `<small>${a.sub}</small>` : ''}</span>`; }).join('')}</div>`;
+};
+const facing = id => id && photoUrl.has(id) ? ` style="background-image:url(${photoUrl.get(id)})"` : '';
+
+/* climbs; one worked over several days shows on each of them, with that day's attempts */
+const kind = c => [c.wall, ...c.tags].join(', ');
+const visits = day => s.climbs.flatMap(c => c.log.filter(l => daysBetween(l.date, s.now) === day).map(l => ({ c, l, sent: c.sent && l === c.log.at(-1) })));
+const climbRow = ({ c, l, sent }) => row(`edit:${c.id}@${l.date}`, 'V' + c.g, kind(c), !sent ? 'Not yet, ' + tries(l.n) : c.n === 1 ? 'Flash' : tries(c.n));
+
+/* training */
+const load = (e, kg) => s.ex[e][3] ? (kg ? (kg > 0 ? '+' : '−') + Math.abs(kg) + ' kg' : 'Body weight') : kg + ' kg';
+const amount = x => x.reps + (s.ex[x.ex][2] ? ' s' : x.reps === 1 ? ' rep' : ' reps');
+const best = a => a.reduce((m, x) => x.kg > m.kg || x.kg === m.kg && x.reps > m.reps ? x : m);
+const workout = day => [...new Set(s.sets.filter(x => x.day === day).map(x => x.ex))].map(e => [e, s.sets.filter(x => x.day === day && x.ex === e)]);
+const detail = x => [amount(x), load(x.ex, x.kg).replace('Body', 'body'), x.mm && x.mm + ' mm'].filter(Boolean).join(', ');
+const exRow = ([e, a]) => row('ex:' + e, a.length + '×', esc(s.ex[e][0]), detail(best(a)));
+/* today: what the started workout asks for, then anything added on top */
+const session = () => [...new Set([...s.today.map(t => t.ex), ...s.sets.filter(x => !x.day).map(x => x.ex)])].map(e => {
+  const t = s.today.find(t => t.ex === e), a = s.sets.filter(x => !x.day && x.ex === e);
+  return t ? row('ex:' + e, a.length + '/' + t.sets, esc(s.ex[e][0]), (a.length >= t.sets ? 'Done, ' : '') + detail(a.length ? best(a) : t)) : exRow([e, a]);
+});
+const autoName = a => { const z = [...new Set(a.map(x => ZONES[s.ex[x.ex][1]]))].slice(0, 3).join(', ').replace(/, ([^,]*)$/, ' and $1').toLowerCase(); return z ? z[0].toUpperCase() + z.slice(1) : 'Workout'; };
+const workouts = () => new Set(s.sets.map(x => x.date)).size;
+
+/* profile */
+const face = id => `<span class="face"${facing(id)}>${photoUrl.has(id) ? '' : CAMERA}</span>`;
+const clean = v => v.trim().replace(',', '.');
+const wrong = f => Object.entries(BODY).filter(([k]) => !bodyOk(k, clean(f[k]))).map(([, [l, u, lo, hi]]) => `${l} goes from ${lo} to ${hi} ${u}.`).join(' ');
+const PRIVATE = 'Everything here is optional and stays on this phone.';
+
+/* backup reminder: two weeks of new entries that no file has */
+const backupAge = () => s.backup == null ? null : daysBetween(localDate(new Date(s.backup)), s.now);
+const backupDue = () => { const at = [...s.climbs, ...s.sets].map(x => x.at), from = s.backup ?? Math.min(...at); return at.length > 0 && Math.max(...at) > (s.backup ?? 0) && daysBetween(localDate(new Date(from)), s.now) >= 14; };
+
+function hint() {
+  if (!s.climbs.length && !s.sets.length) return ['Log your first climb', 'After 5 climbs each in 3 styles you get a focus here.'];
+  const a = analyse(s.climbs, s.sets), f = focus(s.climbs, s.sets, a);
+  if (!f) return a.enough ? ['No weak spot stands out', 'Climb what you like today.'] : ['Keep logging', `Weak spots show up after at least ${count(a.missing, 'more climb')}.`];
+  const last = f.last == null ? 'Not in your journal yet.' : `Last ${f.kind === 'zone' ? 'done' : 'climbed'} ${ago(f.last).toLowerCase()}.`;
+  if (f.kind === 'zone') return [`Train ${f.name.toLowerCase()}`, last];
+  return [`3 ${f.name.toLowerCase()} climbs, V${f.low} to V${f.high}`, f.kind === 'idle' ? last : f.grade == null ? 'No sends in this style yet.' : f.grade < f.usual ? `You usually send V${f.grade} here, V${f.usual} overall.` : 'These take you more attempts than the rest.'];
+}
+
+const VIEW = {
+  Today() {
+    const sent = s.climbs.filter(c => !c.day && c.sent), pro = s.climbs.filter(c => !c.sent), h = s.hidden !== s.now && hint(), age = backupAge();
+    return `${head('Today', short(0), backupDue() ? `<button class="mini" data-do="backup" aria-label="Back up, ${age == null ? 'never done' : 'last one ' + ago(age).toLowerCase()}">Back up</button>` : '')}
+<div class="focus over">${h ? `<div><p>${h[0]}</p><p class="sub">${h[1]}</p></div>${s.climbs.length + s.sets.length ? `<button data-do="hide" aria-label="Hide focus for today">${CLOSE}</button>` : ''}` : ''}</div>
+${big('new', 'Log climb')}
+${pro.length ? `<div class="tiles">${pro.map(c => `<button data-do="project:${c.id}" aria-label="Project V${c.g}, ${kind(c)}, ${tries(c.n)}"><b>V${c.g}</b><span>${c.wall} project</span><span class="sub">${tries(c.n)}</span></button>`).join('')}</div>` : ''}
+${panel('Sent today', count(sent.length, 'climb'), list('Sent today', sent.map(c => climbRow({ c, l: c.log.at(-1), sent: 1 })), 'Climbs you send show up here. The ones you mark Not yet wait above as projects.'), 'sent')}`;
+  },
+  Training() {
+    return `${head('Training', short(0))}<div class="focus"></div>
+${big('plan:new', 'New workout')}
+${s.plans.length ? `<div class="tiles plans">${s.plans.map(p => `<button data-do="plan:${p.id}"><b>${esc(p.name)}</b><span class="sub">${count(p.items.length, 'exercise')}</span><span class="sub">${p.last == null ? 'Not done yet' : since(daysBetween(p.last, s.now))}</span></button>`).join('')}</div>` : ''}
+<div class="panel sent"><header><h2>Today’s workout</h2><button class="add" data-do="pick">Add exercise</button></header>${list('Today’s workout', session(), 'Make a workout above and start it, or add a single exercise. Each set is saved as you go.')}</div>`;
+  },
+  Progress() {
+    const t = `<div class="toggle">${['Climbing', 'Training'].map((l, i) => `<button data-do="prog:${i}" aria-pressed="${s.prog === i}">${l}</button>`).join('')}</div>`, a = analyse(s.climbs, s.sets);
+    if (!s.prog) {
+      if (!s.climbs.length) return `${head('Progress', 'No climbs yet', t)}<div class="focus"></div>${panel('Not enough data', '', '<p class="empty">Your highest grade shows up after your first send. Strong and weak need 5 climbs each in 3 styles.</p>')}`;
+      const m = months(s.climbs, s.now), hi = highest(s.climbs), flash = usualFlash(s.climbs), v = g => g == null ? '–' : 'V' + g;
+      const side = (title, tags) => `<div><h2>${title}</h2>${tags.slice(0, 2).map(x => `<p><span>${x.name}</span><span class="sub">${x.state === 'idle' ? since(x.last) : x.grade == null ? 'No sends' : `<b>V${x.grade}</b>`}</span></p>`).join('') || `<p class="sub">${a.enough ? 'None stands out' : 'Not enough data yet'}</p>`}</div>`;
+      return `${head('Progress', count(s.climbs.length, 'climb'), t)}<div class="marks over"><div><div class="num">${v(hi)}</div><p class="sub">Highest sent</p></div><div><div class="k">${v(flash)}</div><p class="sub">Usual flash</p></div></div>
+${panel('Climbs by style', 'Last 8 weeks', web(a.tags.map(x => ({ name: x.name, n: x.count, weak: x.state === 'weak' || x.state === 'idle' })), 'Climbs by style, last 8 weeks'), 'radar')}
+<div class="panel chart slim"><h2>${trend(m)}</h2>${bars(m.map(x => [x.name, x.g == null ? 0 : x.g + 1, v(x.g)]), 'Highest grade sent each month: ' + m.map(x => x.name + ' ' + (x.g == null ? 'none' : 'V' + x.g)).join(', '))}</div>
+<div class="panel across brief">${side('Strong', a.strong)}${side('Weak', [...a.weak.slice(0, a.idle.length ? 1 : 2), ...a.idle])}</div>`;
+    }
+    const used = Object.keys(s.ex).filter(id => s.sets.some(x => x.ex === id)), e = used.includes(s.pex) ? s.pex : used[0];
+    if (e == null) return `${head('Progress', 'No sets yet', t)}<div class="focus"></div>${panel('Not enough data', '', '<p class="empty">Log a set in Training to see how your best set changes.</p>')}`;
+    const h = [...new Set(s.sets.filter(x => x.ex === e).map(x => x.day))].sort((x, y) => y - x).slice(-8).map(d => [d, best(s.sets.filter(x => x.ex === e && x.day === d))]), b = best(h.map(x => x[1])), sec = s.ex[e][2], bare = h.every(x => !x[1].kg), val = x => bare ? x.reps : x.kg, unit = !bare ? 'kg' : sec ? 's' : 'reps', diff = Math.round((val(h.at(-1)[1]) - val(h[0][1])) * 10) / 10,
+      mark = bare ? String(b.reps) : (s.ex[e][3] && b.kg > 0 ? '+' : '') + b.kg;
+    return `${head('Progress', count(workouts(), 'workout'), t)}<div class="marks up over"><div><p class="sub">${esc(s.ex[e][0])}, best set in ${bare && sec ? 'seconds' : unit}</p><div class="num${mark.length > 3 ? ' long' : ''}">${mark}</div></div>${bare ? '' : `<div><div class="k">${b.reps}</div><p class="sub">${sec ? 'Seconds' : 'Reps'}</p></div>`}</div>
+${panel('Sets by zone', 'Last 8 weeks', web(a.zones.map(z => ({ name: z.name, n: z.count, weak: z.idle, sub: since(z.last) })), 'Sets by zone, last 8 weeks'), 'radar')}
+<div class="choice strip">${used.map(i => act('pex', i, i === e, esc(s.ex[i][0]))).join('')}</div>
+<div class="panel chart slim"><h2>${h.length < 2 ? 'One workout so far' : diff ? `${diff > 0 ? 'Up' : 'Down'} ${Math.abs(diff)} ${unit} in ${h.length} workouts` : `Same best set for ${h.length} workouts`}</h2>${bars(h.map(([d, x]) => [say(d, { day: 'numeric', month: 'numeric' }), Math.max(0, val(x)), val(x)]), 'Best set in each workout: ' + h.map(([d, x]) => short(d) + ' ' + amount(x) + ', ' + load(e, x.kg)).join(', '))}</div>`;
+  },
+  Friends() {
+    return `${head('Friends', 'Not ready yet')}<div class="push"></div><div class="panel"><h2>See how your friends climb</h2><p style="margin:4px 0">Signing in and groups are the next part of this app. Keep logging: your journal is on this phone and will still be here then.</p></div>`;
+  },
+  Profile() {
+    const days = [...new Set([...s.climbs.flatMap(c => c.log.map(l => l.date)), ...s.sets.map(x => x.date)])].sort().reverse(), p = s.prof, age = backupAge(); let month;
+    return `${head('Profile', age == null ? 'No backup yet' : 'Last backup ' + ago(age).toLowerCase(), '<div class="minis"><button class="mini" data-do="backup">Backup</button><button class="mini" data-do="profile">Edit</button></div>')}
+<div class="panel me"><div class="who">${face(p.photo)}<div><h2>${esc(p.name) || 'Add your name'}</h2><p class="sub">${count(s.climbs.length, 'climb')}, ${count(workouts(), 'workout')}</p></div></div>
+<dl>${Object.entries(BODY).map(([k, [l, u]]) => `<div><dt class="sub">${l}</dt><dd>${p[k] ? esc(p[k]) + ` <small>${u}</small>` : '–'}</dd></div>`).join('')}</dl></div>
+${panel('Journal', days.length ? count(days.length, 'day') + ' logged' : '', list('Journal', days.map(on => {
+      const d = daysBetween(on, s.now), c = visits(d), w = workout(d), m = say(d, { month: 'long', ...(on.slice(0, 4) === s.now.slice(0, 4) ? {} : { year: 'numeric' }) }), h = m !== month && month ? `<h2>${m}</h2>` : ''; month = m;
+      const up = c.filter(x => x.sent).map(x => x.c.g), lines = [c.length && count(c.length, 'climb') + (up.length ? `, up to V${Math.max(...up)}` : ''), w.length && w.map(x => esc(s.ex[x[0]][0])).join(', ')].filter(Boolean);
+      return h + row('day:' + on, `${say(d, { day: 'numeric' })}<small>${say(d, { weekday: 'short' })}</small>`, lines[0], lines[1] || '');
+    }), 'Every day you climb or train shows up here.'), 'sent')}`;
+  }
+};
+
+const weight = f => { const e = s.ex[f.ex]; return `<div class="hero over">${step('kg', -2.5, 'Less weight', !e[3] && f.kg <= 0)}<div class="num kg" aria-live="polite">${e[3] && f.kg > 0 ? '+' : f.kg < 0 ? '−' : ''}${Math.abs(f.kg)}</div>${step('kg', 2.5, 'More weight')}<p class="wide">${e[3] ? (f.kg < 0 ? 'kg of assistance' : f.kg ? 'kg added' : 'Body weight') : 'kg'}</p></div>`; };
+const dial = (k, t, hint, n, low, high) => `<div class="tries"><div><h2>${t}</h2><div class="sub">${hint}</div></div>${step(k, -1, 'Less, ' + t, low)}<div class="n" aria-live="polite">${n}</div>${step(k, 1, 'More, ' + t, high)}</div>`;
+const dials = (f, hint) => dial('reps', s.ex[f.ex][2] ? 'Seconds' : 'Reps', hint, f.reps, f.reps < 2) + (f.mm ? dial('mm', 'Edge', 'Millimetres', f.mm, f.mm === EDGES[0], f.mm === EDGES.at(-1)) : '');
+const lastTime = (ex, day) => { const p = s.sets.filter(x => x.ex === ex && x.day > day), l = p.length && best(p.filter(x => x.day === Math.min(...p.map(y => y.day)))); return l ? 'Last time ' + l.reps + ' at ' + load(ex, l.kg).toLowerCase() : 'First time'; };
+
+const OVER = {
+  plan(f) {
+    return `${bar('Cancel', f.id ? 'Workout' : 'New workout')}<div class="push"></div><div class="sheet">
+${lab('Name')}<input type="text" id="name" aria-label="Workout name" placeholder="${autoName(f.items)}" value="${esc(f.name)}" maxlength="30">
+${lab('Exercises', f.items.length ? 'Tap one to change it' : '')}${f.items.length ? `<div class="items planned">${f.items.map((x, i) => row('item:' + i, x.sets + '×', esc(s.ex[x.ex][0]), detail(x))).join('')}</div>` : '<p>Add the exercises you want, then set the sets, reps and weight for each.</p>'}
+<div class="links"><button class="link" data-do="pick">Add exercise</button>${f.id ? '<button class="link" data-do="askplan">Delete workout</button>' : ''}</div>
+<div class="two"><button class="go" data-do="keepplan:0"${f.items.length ? '' : ' disabled'}>Save</button><button class="go p" data-do="keepplan:1"${f.items.length ? '' : ' disabled'}>${f.id && !f.dirty ? 'Start' : 'Save and start'}</button></div></div>`;
+  },
+  target(f) {
+    return `${bar('Cancel', esc(s.ex[f.ex][0]))}${weight(f)}
+<div class="sheet">${dial('sets', 'Sets', '&nbsp;', f.sets, f.sets < 2)}${dials(f, lastTime(f.ex, -1))}
+<div class="two" style="margin-top:16px">${f.i == null ? '<button class="go" data-do="pop">Cancel</button>' : '<button class="go" data-do="cut">Remove</button>'}<button class="go p" data-do="apply">${f.i == null ? 'Add to workout' : 'Save'}</button></div></div>`;
+  },
+  climb(f) {
+    const p = f.mode === 'project';
+    return `${bar('Cancel', p ? 'Project' : f.mode ? 'Edit climb' : 'New climb')}
+<div class="hero over">${p ? '<i></i>' : step('g', -1, 'Lower grade', f.g < 1)}<div class="num" aria-live="polite">V${f.g}</div>${p ? '<i></i>' : step('g', 1, 'Higher grade', f.g > 16)}
+<div class="ticks" aria-hidden="true">${Array.from({ length: 18 }, (_, i) => `<i class="${i <= f.g ? 'on' : ''}" style="height:${10 + i}px"></i>`).join('')}</div></div>
+<div class="sheet"><div class="tries"><div><h2>${p ? 'Attempts today' : f.n0 ? 'Attempts that day' : 'Attempts'}</h2><div class="sub">${p ? f.n0 + ' before' : f.n0 ? f.n0 + ' on other days' : f.n === 1 ? 'Flash if sent now' : '&nbsp;'}</div></div>${step('n', -1, 'Fewer attempts', f.n < 2)}<div class="n" aria-live="polite">${f.n}</div>${step('n', 1, 'More attempts')}</div>
+${lab('Wall', f.wall ? '' : 'Choose one to save')}<div class="pickrow">${WALL.map(w => act('wall', w, f.wall === w)).join('')}</div>
+${lab('Holds')}<div class="pickrow">${HOLDS.map(t => act('tag', t, f.tags.includes(t))).join('')}</div>
+${lab('Movement')}<div class="pickrow">${MOVES.map(t => act('tag', t, f.tags.includes(t))).join('')}</div>
+${f.note == null ? `<div class="links"><button class="link" data-do="note">Add photo or note</button>${f.mode ? '<button class="link" data-do="askclimb">Delete climb</button>' : ''}</div>` : `<div class="noted"><textarea id="note" aria-label="Note" placeholder="Beta, conditions, what to try next" maxlength="2000">${esc(f.note)}</textarea><label${facing(f.photo)}><input id="photo" type="file" accept="image/*" aria-label="Add photo">${f.photo ? '' : CAMERA}</label></div>${f.mode ? '<button class="link" data-do="askclimb">Delete climb</button>' : ''}`}
+${f.early ? `<button class="go p full" style="margin-top:8px" data-do="save:${f.sent}"${adding ? ' disabled' : ''}>Save</button>` : `<div class="two"><button class="go" data-do="save:0"${f.wall && !adding ? '' : ' disabled'}>Not yet</button><button class="go p" data-do="save:1"${f.wall && !adding ? '' : ' disabled'}>Sent</button></div>`}</div>`;
+  },
+  pick(f) {
+    const zones = analyse(s.climbs, s.sets).zones;
+    return `${bar('Cancel', 'Add exercise')}<div class="push"></div><div class="sheet">
+${f.name == null ? ZONES.map((z, i) => lab(z, zones[i].last == null ? 'Never' : ago(zones[i].last)) + `<div class="choice">${Object.entries(s.ex).map(([id, e]) => e[1] === i ? `<button data-do="ex:${id}">${esc(e[0])}</button>` : '').join('')}</div>`).join('') + '<button class="link" data-do="custom">New exercise</button>'
+        : `${lab('Name')}<input type="text" id="name" aria-label="Exercise name" placeholder="Campus board" value="${esc(f.name)}" maxlength="30">
+${lab('Zone')}<div class="pickrow three">${ZONES.map((z, i) => act('zone', i, f.zone === i, z)).join('')}</div>
+${lab('Measured in')}<div class="pickrow">${['Reps', 'Seconds'].map((z, i) => act('unit', i, f.unit === i, z)).join('')}</div>
+<div class="two"><button class="go" data-do="uncustom">Back to list</button><button class="go p" data-do="addex"${f.name.trim() && f.zone != null ? '' : ' disabled'}>Add</button></div>`}</div>`;
+  },
+  ex(f) {
+    const e = s.ex[f.ex], a = s.sets.filter(x => x.ex === f.ex && x.day === f.day), t = !f.day && s.today.find(x => x.ex === f.ex);
+    return `${bar(f.day ? 'Back' : 'Done', esc(e[0]))}${weight(f)}
+<div class="sheet">${dials(f, lastTime(f.ex, f.day))}
+${lab(f.day ? 'Sets on ' + short(f.day) : 'Sets today', t ? a.length + ' of ' + t.sets : a.length || '')}${a.length ? `<div class="items sets" role="region" tabindex="0" aria-label="Sets">${a.map((x, i) => `<div><span class="sub">${i + 1}</span><span>${amount(x)}${x.mm ? ', ' + x.mm + ' mm' : ''}</span><span>${load(x.ex, x.kg)}</span><button data-do="unset:${x.id}" aria-label="Remove set ${i + 1}">${CLOSE}</button></div>`).join('')}</div>` : t ? '<button class="link" style="margin:0" data-do="drop">Remove from today</button>' : '<p class="empty" style="padding:0">Set the weight and reps, then add your first set.</p>'}
+<div class="two"><button class="go" data-do="pop">Done</button><button class="go p" data-do="addset">Add set</button></div></div>`;
+  },
+  profile(f) {
+    return `${bar('Cancel', 'Edit profile')}<div class="push"></div><div class="sheet">
+<label class="who pic">${face(f.photo)}<span>${f.photo ? 'Change picture' : 'Add a picture'}</span><input id="photo" type="file" accept="image/*" aria-label="Profile picture"></label>
+${lab('Name')}<input type="text" id="name" autocomplete="given-name" aria-label="Name" maxlength="20" value="${esc(f.name)}">
+<div class="body">${Object.entries(BODY).map(([k, [l, u]]) => `<label><span><b>${l}</b> ${u}</span><input type="text" id="${k}" inputmode="decimal" autocomplete="off" maxlength="5" value="${esc(f[k])}"></label>`).join('')}</div>
+<p id="wrong" role="status">${wrong(f) || PRIVATE}</p><button class="go p full" data-do="saveprofile"${wrong(f) || adding ? ' disabled' : ''}>Save</button></div>`;
+  },
+  day(f) {
+    const c = visits(f.day), w = workout(f.day);
+    return `${bar('Back', short(f.day))}<div class="page" style="padding-bottom:12px"><div class="focus" style="height:21cqh"></div>
+${c.length ? panel('Climbs', count(c.length, 'climb'), list('Climbs', c.map(climbRow)), 'sent') : ''}${w.length ? panel('Training', count(w.length, 'exercise'), list('Training', w.map(exRow)), 'sent') : ''}</div>`;
+  },
+  backup() {
+    const age = backupAge();
+    return `${bar('Back', 'Backup')}<div class="hero over" style="grid-template-columns:1fr"><div class="num">${age ?? '–'}</div><p class="wide">${age == null ? 'No backup yet' : (age === 1 ? 'day' : 'days') + ' since your last backup'}</p></div>
+<div class="sheet"><h2>Your journal lives only on this phone</h2><p style="margin-top:4px">Export makes one file with everything, pictures too. Keep it in Drive or iCloud, so a lost phone does not take your journal with it.</p>
+<div class="items across"><div><span>${count(s.climbs.length, 'climb')}</span><span class="sub">In your journal</span></div><div><span>${count(workouts(), 'workout')}</span><span class="sub">In your journal</span></div></div>
+${installed ? '' : '<button class="link" data-do="install">Put the app on your home screen</button>'}
+<div class="two"${installed ? ' style="margin-top:16px"' : ''}><button class="go" data-do="choosefile">Import</button><button class="go p" data-do="export">Export</button></div></div>`;
+  },
+  install(f) {
+    const steps = f.os ? ['Open the browser menu.', 'Choose Install app or Add to Home screen.', 'Open the journal from its new icon.'] : ['Tap Share in Safari.', 'Choose Add to Home Screen.', 'Open the journal from its new icon.'];
+    return `<div class="page" style="padding-bottom:12px">${head('Climbing journal', 'Log climbs between attempts, even offline.')}<div class="push"></div>
+<div class="panel"><h2>Put it on your home screen first</h2><p class="sub" style="font-size:15px;margin:4px 0 12px">${f.os ? 'It then opens full screen and works offline.' : 'The installed app keeps its own data, so do this before your first climb.'}</p>
+<div class="pickrow">${['iPhone', 'Android'].map((l, i) => act('os', i, f.os === i, l)).join('')}</div><ol class="steps">${steps.map(x => `<li>${x}</li>`).join('')}</ol>
+${f.os && installPrompt ? '<div class="two" style="margin-top:20px"><button class="go" data-do="pop">Use the browser</button><button class="go p" data-do="installnow">Install</button></div>' : '<button class="go full" style="margin-top:20px" data-do="pop">Use it in the browser</button>'}</div></div>`;
+  }
+};
+
+/* The photo stays outside .ui, so a redraw never reloads it and the climb can animate. */
+const height = g => .66 - .24 * (Math.min(17, g) / 17) ** .7;
+function draw(up) {
+  while (top()?.t === 'day' && !visits(top().day).length && !workout(top().day).length) s.over.pop();
+  const key = ui.contains(document.activeElement) && document.activeElement.dataset.do, y = [...ui.querySelectorAll('.list,.sheet')].map(e => e.scrollTop), f = top(), zoom = f && !['day', 'install'].includes(f.t);
+  phone.classList.toggle('climb', !!zoom);
+  if (zoom) scene.style.setProperty('--y', height(f.t === 'climb' ? f.g : f.t === 'ex' ? 2 + 2 * s.sets.filter(x => x.ex === f.ex && x.day === f.day).length : f.t === 'target' ? 2 + 2 * f.sets : f.t === 'plan' ? 2 + 2 * f.items.length : 6));
+  ui.innerHTML = `<div class="ui"${s.ask ? ' inert' : ''}>${f ? OVER[f.t](f) : `<div class="page">${VIEW[s.view]()}</div><nav class="tabs">${Object.keys(ICON).map(k => `<button data-do="tab:${k}"${k === s.view ? ' aria-current="page"' : ''}>${svg(ICON[k])}${k}</button>`).join('')}</nav>`}
+${s.toast ? `<div class="toast" role="status"${f ? ' style="bottom:auto;top:56px"' : ''}><span>${esc(s.toast.text)}</span>${s.toast.back ? '<button data-do="undo">Undo</button>' : ''}</div>` : ''}</div>
+${s.ask ? `<div class="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask"><div><h2 id="ask">${s.ask.title}</h2><p class="sub">${s.ask.text}</p><div class="two"><button class="go" data-do="no">${s.ask.no}</button><button class="go p" data-do="yes">${s.ask.yes}</button></div></div></div>` : ''}`;
+  if (!up) ui.querySelectorAll('.list,.sheet').forEach((e, i) => { e.scrollTop = y[i] || 0; });
+  if (s.ask) ui.querySelector('[data-do=no]').focus();
+  else if (key) [...ui.querySelectorAll('[data-do]')].find(b => b.dataset.do === key)?.focus({ preventScroll: true });
+}
+const typing = () => ui.querySelector('input:focus,textarea:focus');
+const keep = () => JSON.stringify({ ...s, toast: null, ask: null });
+const toast = (text, back) => { s.toast = { text, back }; clearTimeout(timer); timer = setTimeout(() => { s.toast = null; if (!typing()) draw(); }, 6000); };
+const sig = f => [f.g, f.n, f.wall, f.tags, f.note, f.photo].join('|');
+const open = o => { if (o.t === 'climb') o.was = sig(o); s.over.push(o); return 1; };
+const near = (ex, day) => { const a = s.sets.filter(x => x.ex === ex && x.day >= day), d = Math.min(...a.map(x => x.day)), l = a.filter(x => x.day === d).pop(); return l || { kg: 0, reps: s.ex[ex][2] ? 10 : 5, mm: s.ex[ex][4] ? 20 : 0 }; };
+
+/* Writes whatever the last action changed. An Undo on screen goes away once something newer is saved, or it would take that back too. */
+function commit(before) {
+  redate();
+  const records = toRecords(s), now = JSON.stringify(records);
+  if (now === shot) return;
+  shot = now;
+  if (before && s.toast === before) s.toast = null;
+  store.save(records).then(() => navigator.storage?.persist?.()).catch(() => { shot = null; toast('Not saved. Free some space on this phone, then try again.'); if (!typing()) draw(); });
+}
+
+/* pictures are made smaller before they are kept; this also drops the place they were taken */
+async function shrink(file, max) {
+  const img = await createImageBitmap(file), k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(Error('No picture')), 'image/jpeg', .82));
+}
+const asText = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+const asBlob = url => { const [, type, data] = url.match(/^data:([^;]+);base64,(.*)$/), b = atob(data); return new Blob([Uint8Array.from(b, c => c.charCodeAt(0))], { type }); };
+let blobs = new Map();
+const addPhoto = (id, blob) => { blobs.set(id, blob); photoUrl.set(id, URL.createObjectURL(blob)); };
+const usedPhotos = () => new Set([s.prof.photo, ...s.climbs.map(c => c.photo)].filter(Boolean));
+
+async function makeBackup() {
+  const photos = {};
+  for (const id of usedPhotos()) if (blobs.has(id)) photos[id] = await asText(blobs.get(id));
+  const records = toRecords(s).map(r => 'photo' in r && !photos[r.photo] ? { ...r, photo: null } : r);
+  const text = JSON.stringify({ format: FORMAT, version: VERSION, made: new Date().toISOString(), records, photos });
+  // phones share a .txt more often than a .json; the content is the same
+  const files = [['json', 'application/json'], ['txt', 'text/plain']].map(([x, type]) => new File([text], `climbing-journal-${s.now}.${x}`, { type }));
+  return { file: files[0], share: files.find(f => navigator.canShare?.({ files: [f] })) };
+}
+async function sendBackup() {
+  const { file, share } = await backupFile;
+  if (share) try { await navigator.share({ files: [share] }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
+}
+
+const ACT = {
+  tab(v) { s.view = v; return 1; },
+  profile() { return open({ t: 'profile', ...s.prof }); },
+  saveprofile() { const f = top(), b = JSON.parse(keep()); b.over.pop(); s.prof = { name: f.name.trim(), ...Object.fromEntries(Object.keys(BODY).map(k => [k, clean(f[k])])), photo: f.photo }; s.over.pop(); toast('Profile saved', JSON.stringify(b)); return 1; },
+  leave() { s.over.pop(); return 1; },
+  pop() {
+    const f = top(); if (f.t === 'climb' && sig(f) !== f.was) { const b = keep(); s.over.pop(); toast(f.mode === 'edit' ? 'Changes not saved' : 'Climb not saved', b); return 1; }
+    if (!f.dirty) return ACT.leave(); s.ask = { title: 'Leave without saving?', text: 'Your changes are lost.', no: 'Keep editing', yes: 'Leave', then: 'leave' };
+  },
+  plan(v) { const p = s.plans.find(x => x.id === v) || { id: null, name: '', last: null, items: [] }; return open({ t: 'plan', ...p, items: p.items.map(x => ({ ...x })) }); },
+  item(v) { return open({ t: 'target', ...top().items[v], i: +v }); },
+  sets(v) { const f = top(); f.sets = Math.min(100, Math.max(1, f.sets + +v)); },
+  apply() { const { t, i, ...x } = s.over.pop(), p = top(); i == null ? p.items.push(x) : p.items[i] = x; p.dirty = 1; return 1; },
+  cut() { const { i } = s.over.pop(), p = top(); p.items.splice(i, 1); p.dirty = 1; return 1; },
+  keepplan(v) {
+    const b = keep(), f = top(), p = { id: f.id || uid(), at: f.at || tick(), name: f.name.trim() || autoName(f.items), last: +v ? s.now : f.last, items: f.items };
+    s.plans = f.id ? s.plans.map(x => x.id === p.id ? p : x) : [p, ...s.plans]; s.over = []; s.view = 'Training';
+    if (+v) { s.today = [...p.items.map(x => ({ ...x })), ...s.today.filter(x => !p.items.some(y => y.ex === x.ex))]; s.todayDate = s.now; }
+    toast(p.name + (+v ? ' started' : ' saved'), b); return 1;
+  },
+  askplan() { s.ask = { title: 'Delete this workout?', text: 'The sets you already logged stay in your journal.', no: 'Keep it', yes: 'Delete', then: 'delplan' }; },
+  delplan() { const f = s.over.pop(); s.plans = s.plans.filter(x => x.id !== f.id); toast('Workout deleted'); return 1; },
+  drop() { const b = keep(), f = s.over.pop(); s.today = s.today.filter(x => x.ex !== f.ex); toast('Removed from today', b); return 1; },
+  hide() { const b = keep(); s.hidden = s.now; toast('Focus hidden for today', b); },
+  new() { return open({ t: 'climb', g: s.last, n: 1, n0: 0, wall: null, tags: [], note: null, photo: null, log: [] }); },
+  project(v) { const c = s.climbs.find(x => x.id === v); return open({ ...c, t: 'climb', mode: 'project', on: s.now, n0: c.n, n: 1, tags: [...c.tags] }); },
+  edit(v) { const [id, on] = v.split('@'), c = s.climbs.find(x => x.id === id), n = c.log.find(l => l.date === on).n; return open({ ...c, t: 'climb', mode: 'edit', on, n, n0: c.n - n, early: on !== c.log.at(-1).date, tags: [...c.tags] }); },
+  g(v) { const f = top(); f.g = Math.min(17, Math.max(0, f.g + +v)); }, n(v) { const f = top(); f.n = Math.max(1, f.n + +v); },
+  wall(v) { top().wall = v; }, tag(v) { const t = top().tags, i = t.indexOf(v); i < 0 ? t.push(v) : t.splice(i, 1); }, note() { top().note = ''; },
+  save(v) {
+    const f = top(), b = JSON.parse(keep()), sent = +v, on = f.mode === 'edit' ? f.on : s.now; b.over.pop();
+    /* a second go at a project on the same day adds to that day */
+    const same = f.log.find(l => l.date === on), log = same ? f.log.map(l => l === same ? { ...l, n: f.mode === 'edit' ? f.n : l.n + f.n } : l) : [...f.log, { date: on, n: f.n }];
+    const c = { id: f.id || uid(), at: f.mode === 'edit' ? f.at : tick(), g: f.g, sent, wall: f.wall, tags: f.tags, note: f.note?.trim() || null, photo: f.photo, log }, n = attempts(c);
+    if (f.mode === 'edit') s.climbs = s.climbs.map(x => x.id === c.id ? c : x); else { s.climbs = [c, ...s.climbs.filter(x => x.id !== c.id)]; if (!f.mode) s.last = f.g; if (sent) navigator.vibrate?.(30); }
+    s.over.pop(); toast(f.mode === 'edit' ? `V${c.g} updated` : !sent ? `V${c.g} saved to projects` : n === 1 ? `V${c.g} flashed` : `V${c.g} sent in ${n} attempts`, JSON.stringify(b)); return 1;
+  },
+  askclimb() { const f = top(); s.ask = { title: `Delete this V${f.g}?`, text: f.log.length > 1 ? `It disappears from all ${f.log.length} days you tried it, and from your progress.` : 'It disappears from your journal and your progress.', no: 'Keep it', yes: 'Delete', then: 'delclimb' }; },
+  delclimb() { const f = s.over.pop(); s.climbs = s.climbs.filter(x => x.id !== f.id); toast(`V${f.g} deleted`); return 1; },
+  pick() { return open({ t: 'pick', plan: top()?.t === 'plan', name: null, zone: null, unit: 0 }); }, custom() { top().name = ''; return 1; }, uncustom() { top().name = null; return 1; },
+  zone(v) { top().zone = +v; }, unit(v) { top().unit = +v; },
+  /* a name that is already on the list opens that exercise, so its history stays in one place */
+  addex() { const f = top(), name = f.name.trim(), same = Object.keys(s.ex).find(k => s.ex[k][0].toLowerCase() === name.toLowerCase()), id = same || uid(); if (!same) s.ex[id] = [name, f.zone, f.unit, 0]; return ACT.ex(id); },
+  ex(v) {
+    const f = top(), day = f?.t === 'day' ? f.day : 0; if (f?.t === 'pick') s.over.pop();
+    if (f?.plan) { const i = top().items.findIndex(x => x.ex === v); if (i >= 0) return ACT.item(i); const l = near(v, 0); return open({ t: 'target', i: null, ex: v, sets: 3, reps: l.reps, kg: l.kg, mm: l.mm }); }
+    const l = !day && !s.sets.some(x => !x.day && x.ex === v) && s.today.find(x => x.ex === v) || near(v, day); return open({ t: 'ex', ex: v, day, kg: l.kg, reps: l.reps, mm: l.mm });
+  },
+  kg(v) { const f = top(); f.kg += +v; if (!s.ex[f.ex][3]) f.kg = Math.max(0, f.kg); }, reps(v) { const f = top(); f.reps = Math.max(1, f.reps + +v); }, mm(v) { const f = top(); f.mm = EDGES[EDGES.indexOf(f.mm) + +v] || f.mm; },
+  addset() { const f = top(); s.sets.push({ id: uid(), at: tick(), date: localDate(date(f.day)), ex: f.ex, kg: f.kg, reps: f.reps, mm: f.mm }); },
+  unset(v) { const b = keep(); s.sets = s.sets.filter(x => x.id !== v); toast('Set removed', b); },
+  prog(v) { s.prog = +v; return 1; }, pex(v) { s.pex = v; },
+  day(v) { return open({ t: 'day', day: daysBetween(v, s.now) }); },
+  backup() { backupFile = makeBackup(); backupFile.catch(() => { }); return open({ t: 'backup' }); }, // made ahead: Share has to open right after the tap
+  export() { sendBackup().then(ok => { if (!ok) return; s.backup = Date.now(); toast('Backup made'); commit(); draw(); }).catch(() => { toast('The backup could not be made. Try again.'); draw(); }); },
+  choosefile() { picker.value = ''; picker.click(); },
+  import() {
+    const b = keep(), { records, photos } = incoming, add = new Map(Object.entries(photos).map(([id, url]) => [id, asBlob(url)]));
+    for (const [id, blob] of add) addPhoto(id, blob);
+    Object.assign(s, fromRecords(records), { over: [], backup: Date.now() }); incoming = null; redate();
+    const all = toRecords(s); shot = JSON.stringify(all);
+    store.save(all, add).catch(() => boot('Not imported. Free some space on this phone, then try again.'));
+    toast('Backup imported', b); return 1;
+  },
+  install() { return open({ t: 'install', os: +!/iPhone|iPad|Macintosh/.test(navigator.userAgent) }); }, os(v) { top().os = +v; },
+  installnow() { installPrompt.prompt(); installPrompt = null; return ACT.leave(); },
+  no() { s.ask = null; }, yes() { const t = s.ask.then; s.ask = null; return ACT[t](); },
+  undo() { clearTimeout(timer); s = JSON.parse(s.toast.back); return 1; }
+};
+
+/* The phone's own back, by swipe or by button: closes a question, then a screen, then returns to Today, then leaves the app.
+   Each level is one history entry, added on a tap, because Chrome skips entries added without one. */
+let at = history.state?.n || 0, moving;
+/* history.go lands a moment later: until then taps wait, or that landing would look like a back press */
+const land = () => { clearTimeout(moving); moving = 0; sync(); }, jump = n => { moving = setTimeout(land, 500); history.go(n); };
+const stepBack = () => { if (s.ask) ACT.no(); else if (s.over.length) ACT.pop(); else s.view = 'Today'; draw(1); };
+const level = () => (s.view !== 'Today') + s.over.length + (s.ask ? 1 : 0);
+const sync = () => { if (moving) return; const want = level(); while (at < want) history.pushState({ n: ++at }, ''); if (at > want) { const by = want - at; at = want; jump(by); } };
+
+function listen() {
+  addEventListener('popstate', e => { if (moving) return land(); const n = e.state?.n || 0; if (n > at) return jump(at - n); for (; at > n; at--) stepBack(); if (level() < at) sync(); });
+  ui.addEventListener('click', e => {
+    const b = e.target.closest('[data-do]'); if (!b) return;
+    const [k, v] = b.dataset.do.split(':'), before = s.toast;
+    redate(); const up = ACT[k](v); commit(before); draw(up);
+    if (k === 'addset') { const l = ui.querySelector('.sets'); l.scrollTop = l.scrollHeight; }
+    if (k === 'pex') ui.querySelector('.strip [aria-pressed=true]').scrollIntoView({ inline: 'center', block: 'nearest' });
+    if (['note', 'custom'].includes(k)) ui.querySelector('#note,#name').focus();
+    sync();
+  });
+  ui.addEventListener('input', e => {
+    const f = top(), k = e.target.id; if (k === 'photo') return;
+    f[k] = e.target.value;
+    if (f.t === 'plan') f.dirty = 1;
+    if (f.t === 'pick') ui.querySelector('[data-do=addex]').disabled = !(f.name.trim() && f.zone != null);
+    if (f.t === 'profile') { f.dirty = 1; const w = wrong(f); ui.querySelector('#wrong').textContent = w || PRIVATE; ui.querySelector('.go').disabled = !!w || adding > 0; }
+  });
+  ui.addEventListener('change', async e => {
+    const f = top(), file = e.target.id === 'photo' && e.target.files[0]; if (!file) return;
+    adding++; draw();
+    try { const blob = await shrink(file, f.t === 'profile' ? 480 : 1280), id = uid(); await store.save(toRecords(s), new Map([[id, blob]])); addPhoto(id, blob); f.photo = id; if (f.t === 'profile') f.dirty = 1; }
+    catch { toast('This picture could not be added. Try another one.'); }
+    adding--; draw();
+  });
+  picker.addEventListener('change', async () => {
+    const file = picker.files[0]; if (!file) return;
+    try {
+      incoming = readBackup(await file.text()); const r = incoming.records, n = t => r.filter(x => x.type === t);
+      s.ask = { title: 'Replace your whole journal?', text: `This backup has ${count(n('climb').length, 'climb')} and ${count(new Set(n('set').map(x => x.date)).size, 'workout')}. It takes the place of everything on this phone.`, no: 'Keep mine', yes: 'Replace', then: 'import' };
+    } catch (x) { toast(x.message); }
+    draw(); sync();
+  });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && (s.ask || s.over.length)) { draw(ACT[s.ask ? 'no' : 'pop']()); sync(); } });
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (top()?.t === 'install') draw(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && s.now !== localDate()) { redate(); if (!typing()) draw(); } });
+}
+
+async function boot(message) {
+  const { records, photos } = await store.load();
+  for (const url of photoUrl.values()) URL.revokeObjectURL(url);
+  photoUrl = new Map(); blobs = new Map();
+  s = { ...fromRecords(records), view: 'Today', over: [], prog: 0, pex: null, ask: null, toast: null };
+  for (const [id, blob] of photos) addPhoto(id, blob);
+  redate(); shot = JSON.stringify(toRecords(s));
+  const used = usedPhotos(); store.dropPhotos([...photos.keys()].filter(id => !used.has(id))).catch(() => { }); // left over from climbs that were not saved
+  if (message) toast(message);
+  else if (!records.length && !installed && matchMedia('(pointer:coarse)').matches) ACT.install();
+  draw(1);
+}
+boot().then(listen).catch(() => { ui.innerHTML = `<div class="page">${head('Climbing journal', '')}<div class="push"></div><div class="panel" style="margin-bottom:12px"><h2>Your journal cannot be opened</h2><p>This browser does not let the app keep data. Private windows do this. Open the app in a normal window, or from its icon.</p></div></div>`; });
+navigator.serviceWorker?.register('sw.js').catch(() => { });
