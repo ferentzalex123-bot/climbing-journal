@@ -19,6 +19,7 @@ const ago = o => o === 0 ? 'Today' : o === 1 ? 'Yesterday' : o < 14 ? o + ' days
 const since = d => d == null ? 'Never' : d === 0 ? 'Today' : d < 14 ? d + ' d ago' : Math.floor(d / 7) + ' wk ago';
 const $ = q => document.querySelector(q), phone = $('.phone'), ui = $('.ui'), scene = $('.scene'), picker = $('#backup-file'), camera = $('#photo-file'); // outside .ui, or a redraw while the phone's own picker is open would lose the choice
 const installed = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
+const boxed = !installed && /; wv\)|FBAN|FBAV|Instagram|iP(hone|ad)(?!.*Safari)/.test(navigator.userAgent); // a page opened inside another app, which cannot install anything
 
 /* s: the journal, plus what is on screen. Climbs and sets also carry `day`, counted back from today, and `n` or `zone`; redate() fills them in. */
 let s, timer, clock = 0, shot, backupFile, incoming, installPrompt, photoUrl = new Map(), adding = 0, busy = 0, crew = {}; // adding: pictures still being made smaller, saving waits for them; busy: waiting for the server
@@ -282,11 +283,16 @@ ${panel(tr ? 'Sets by zone' : 'Climbs by style', `<span class="key"><i></i><span
 <div class="panel chart slim"><h2>${tr ? pullTrend(theirs) : trend(theirs)}</h2>${duo(name, theirs, mine, show, tr ? v => Math.max(0, v ?? 0) : v => v == null ? 0 : v + 1, tr ? 'Best pull-up set each month' : 'Highest grade sent each month')}</div>` : `<div class="push"></div><div class="panel"><h2>${name} keeps this private</h2><p class="empty" style="padding:4px 0 0">You see only what your friends choose to share.</p></div>`}</div>`;
   },
   install(f) {
-    const steps = f.os ? ['Open the browser menu.', 'Choose Install app or Add to Home screen.', 'Open the journal from its new icon.'] : ['Tap Share in Safari.', 'Choose Add to Home Screen.', 'Open the journal from its new icon.'];
+    const share = svg('<path d="M12 15V3M8 6.5 12 3l4 3.5M8 10H6v11h12V10h-2"/>'), dots = svg('<path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3.5"/>'), add = svg('<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/>');
+    const last = ['Open the journal from its new icon.', ''], browser = f.os ? 'Chrome' : 'Safari';
+    const steps = boxed ? [['Tap Copy link.', ''], [`Open ${browser} and paste the link.`, ''], ['Tap Install there.', '']]
+      : f.os ? [['Open the browser menu.', dots], ['Tap Install app or Add to Home screen.', add], last]
+      : [['Tap Share in Safari. On newer iPhones, tap the three dots first.', share], ['Scroll down, tap Add to Home Screen, then Add.', add], last];
+    const how = boxed || f.how && !(f.os && installPrompt);
     return `<div class="page" style="padding-bottom:12px">${head('Climbing journal', 'Log climbs between attempts, even offline.')}<div class="push"></div>
-<div class="panel"><h2>Put it on your home screen first</h2><p class="sub" style="font-size:15px;margin:4px 0 12px">${f.os ? 'It then opens full screen and works offline.' : 'The installed app keeps its own data, so do this before your first climb.'}</p>
-<div class="pickrow">${['iPhone', 'Android'].map((l, i) => act('os', i, f.os === i, l)).join('')}</div><ol class="steps">${steps.map(x => `<li>${x}</li>`).join('')}</ol>
-${f.os && installPrompt ? '<div class="two" style="margin-top:20px"><button class="go" data-do="pop">Use the browser</button><button class="go p" data-do="installnow">Install</button></div>' : '<button class="go full" style="margin-top:20px" data-do="pop">Use it in the browser</button>'}</div></div>`;
+<div class="panel">${f.done ? '<h2>Installed</h2><p class="sub" style="font-size:15px;margin-top:4px">Close this page and open Climbing from your home screen. The icon can take a few seconds to show up.</p>' : `<h2>${boxed ? `Open this page in ${browser}` : 'Install the app'}</h2><p class="sub" style="font-size:15px;margin:4px 0 12px">${boxed ? 'Apps cannot be installed from inside a chat or social app.' : f.os ? 'It opens full screen from its own icon and works offline.' : 'Do this before your first climb: the installed app keeps its own data.'}</p>
+<div class="pickrow">${['iPhone', 'Android'].map((l, i) => act('os', i, f.os === i, l)).join('')}</div>${how ? `<ol class="steps" aria-live="polite">${steps.map(([x, icon]) => `<li>${x}${icon}</li>`).join('')}</ol>` : ''}
+${boxed ? '<button class="go p full" data-do="copylink">Copy link</button>' : how ? '' : '<button class="go p full" data-do="getapp">Install</button>'}`}<button class="link full" style="margin-top:8px" data-do="pop">${f.done ? 'Continue in the browser' : 'Continue without installing'}</button></div></div>`;
   }
 };
 
@@ -462,8 +468,12 @@ const ACT = {
     store.save(all, add).then(() => cloud.sync(), () => boot('Not imported. Free some space on this phone, then try again.'));
     toast('Backup imported', b); return 1;
   },
-  install() { return open({ t: 'install', os: +!/iPhone|iPad|Macintosh/.test(navigator.userAgent) }); }, os(v) { top().os = +v; },
-  installnow() { installPrompt.prompt(); installPrompt = null; return ACT.leave(); },
+  install() { return open({ t: 'install', os: +!/iPhone|iPad|Macintosh/.test(navigator.userAgent) }); }, os(v) { const f = top(); f.os = +v; f.how = 0; },
+  getapp() { // no page can install itself on an iPhone, so there the button shows the steps
+    const f = top(), p = installPrompt; if (!f.os || !p) { f.how = 1; return; }
+    installPrompt = null; p.prompt(); p.userChoice.then(c => { if (c.outcome === 'accepted') f.done = 1; draw(); });
+  },
+  copylink() { navigator.clipboard.writeText(location.origin + location.pathname).then(() => toast('Link copied'), () => toast('Not copied. Ask for the link again and open it in your browser.')).then(() => draw()); },
   no() { s.ask = null; }, yes() { const t = s.ask.then; s.ask = null; return ACT[t](); },
   undo() { clearTimeout(timer); s = JSON.parse(s.toast.back); return 1; }
 };
@@ -513,6 +523,7 @@ function listen() {
   });
   addEventListener('keydown', e => { if (e.key === 'Escape' && (s.ask || s.over.length)) { draw(ACT[s.ask ? 'no' : 'pop']()); sync(); } });
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (top()?.t === 'install') draw(); });
+  addEventListener('appinstalled', () => { const f = top(); if (f?.t === 'install') { f.done = 1; draw(); } });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (s.now !== localDate()) { redate(); if (!typing()) draw(); } if (!busy) cloud.refresh().catch(() => { }).then(cloud.sync); } });
   addEventListener('online', () => cloud.sync());
   // shortcut: asks every 8 seconds while Friends is open, fine for one group; a live channel when there are many
