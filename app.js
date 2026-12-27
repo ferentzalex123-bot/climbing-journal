@@ -40,7 +40,7 @@ function redate() {
 const act = (k, l, on, label = l) => `<button data-do="${k}:${l}" aria-pressed="${on}">${label}${on ? CHECK : ''}</button>`;
 const step = (k, d, name, off) => `<button class="step" data-do="${k}:${d}" aria-label="${name}"${off ? ' disabled' : ''}>${d > 0 ? PLUS : MINUS}</button>`;
 const lab = (t, hint = '') => `<div class="lab"><h2>${t}</h2><span class="sub">${hint}</span></div>`;
-const row = (a, b, l, sub) => `<button class="row" data-do="${a}"><b>${b}</b><span><span>${l}</span><span class="sub">${sub}</span></span>${NEXT}</button>`;
+const row = (a, b, l, sub, more = '') => `<button class="row" data-do="${a}"><b>${b}</b><span><span class="line">${l}</span><span class="sub">${sub}</span>${more}</span>${NEXT}</button>`;
 const bar = (back, t) => `<div class="bar over"><button data-do="pop">${back}</button><h1>${t}</h1></div>`;
 const head = (t, sub, right = '') => `<div class="head over"><div><h1>${t}</h1><p class="sub">${sub}</p></div>${right}</div>`;
 const big = (a, l) => `<button class="log" data-do="${a}"><span>${l}</span><i>${PLUS}</i></button>`;
@@ -55,9 +55,9 @@ const web = (axes, label, who) => {
 const facing = id => id && photoUrl.has(id) ? ` style="background-image:url(${photoUrl.get(id)})"` : '';
 
 /* climbs; one worked over several days shows on each of them, with that day's attempts */
-const kind = c => [c.wall, ...c.tags].join(', ');
+const kind = c => [c.wall, ...c.tags].join(', '), called = c => c.name ? esc(c.name) : kind(c);
 const visits = day => s.climbs.flatMap(c => c.log.filter(l => daysBetween(l.date, s.now) === day).map(l => ({ c, l, sent: c.sent && l === c.log.at(-1) })));
-const climbRow = ({ c, l, sent }) => row(`edit:${c.id}@${l.date}`, 'V' + c.g, kind(c), !sent ? 'Not yet, ' + tries(l.n) : c.n === 1 ? 'Flash' : tries(c.n));
+const climbRow = ({ c, l, sent }) => row(`edit:${c.id}@${l.date}`, 'V' + c.g, called(c), (c.name ? kind(c) + ', ' : '') + (!sent ? 'Not yet, ' + tries(l.n) : c.n === 1 ? 'Flash' : tries(c.n)));
 
 /* training */
 const load = (e, kg, ex = s.ex) => ex[e][3] ? (kg ? (kg > 0 ? '+' : '−') + Math.abs(kg) + ' kg' : 'Body weight') : kg + ' kg';
@@ -72,6 +72,8 @@ const session = () => [...new Set([...s.today.map(t => t.ex), ...s.sets.filter(x
   return t ? row('ex:' + e, a.length + '/' + t.sets, esc(s.ex[e][0]), (a.length >= t.sets ? 'Done, ' : '') + detail(a.length ? best(a) : t)) : exRow([e, a]);
 });
 const autoName = a => { const z = [...new Set(a.map(x => ZONES[s.ex[x.ex][1]]))].slice(0, 3).join(', ').replace(/, ([^,]*)$/, ' and $1').toLowerCase(); return z ? z[0].toUpperCase() + z.slice(1) : 'Workout'; };
+/* the workouts started that day, or the zones when the exercises were added one by one */
+const dayName = day => { const a = s.sets.filter(x => x.day === day); return [...new Set(a.map(x => x.w).filter(Boolean))].join(', ') || autoName(a); };
 const workouts = () => new Set(s.sets.map(x => x.date)).size;
 
 /* profile */
@@ -122,14 +124,14 @@ const VIEW = {
     return `${head('Today', short(0), backupDue() ? `<button class="mini" data-do="backup" aria-label="Back up, ${age == null ? 'never done' : 'last one ' + ago(age).toLowerCase()}">Back up</button>` : '')}
 <div class="focus over">${h ? `<div><p>${h[0]}</p><p class="sub">${h[1]}</p></div>${s.climbs.length + s.sets.length ? `<button data-do="hide" aria-label="Hide focus for today">${CLOSE}</button>` : ''}` : ''}</div>
 ${big('new', 'Log climb')}
-${pro.length ? `<div class="tiles">${pro.map(c => `<button data-do="project:${c.id}" aria-label="Project V${c.g}, ${kind(c)}, ${tries(c.n)}"><b>V${c.g}</b><span>${c.wall} project</span><span class="sub">${tries(c.n)}</span></button>`).join('')}</div>` : ''}
+${pro.length ? `<div class="tiles">${pro.map(c => `<button data-do="project:${c.id}" aria-label="Project V${c.g}, ${called(c)}, ${tries(c.n)}"><b>V${c.g}</b><span class="line">${c.name ? esc(c.name) : c.wall + ' project'}</span><span class="sub">${tries(c.n)}</span></button>`).join('')}</div>` : ''}
 ${panel('Sent today', count(sent.length, 'climb'), list('Sent today', sent.map(c => climbRow({ c, l: c.log.at(-1), sent: 1 })), 'Climbs you send show up here. The ones you mark Not yet wait above as projects.'), 'sent')}`;
   },
   Training() {
     return `${head('Training', short(0))}<div class="focus"></div>
 ${big('plan:new', 'New workout')}
 ${s.plans.length ? `<div class="tiles plans">${s.plans.map(p => `<button data-do="plan:${p.id}"><b>${esc(p.name)}</b><span class="sub">${count(p.items.length, 'exercise')}</span><span class="sub">${p.last == null ? 'Not done yet' : since(daysBetween(p.last, s.now))}</span></button>`).join('')}</div>` : ''}
-<div class="panel sent"><header><h2>Today’s workout</h2><button class="add" data-do="pick">Add exercise</button></header>${list('Today’s workout', session(), 'Make a workout above and start it, or add a single exercise. Each set is saved as you go.')}</div>`;
+<div class="panel sent"><header><h2 class="line">${esc([...new Set(s.today.map(t => t.w).filter(Boolean))].join(', ')) || 'Today’s workout'}</h2><button class="add" data-do="pick">Add exercise</button></header>${list('Today’s workout', session(), 'Make a workout above and start it, or add a single exercise. Each set is saved as you go.')}</div>`;
   },
   Progress() {
     const t = `<div class="toggle">${['Climbing', 'Training'].map((l, i) => `<button data-do="prog:${i}" aria-pressed="${s.prog === i}">${l}</button>`).join('')}</div>`, a = analyse(s.climbs, s.sets);
@@ -167,8 +169,9 @@ ${panel('Latest', feed.length ? 'Newest first' : '', list('Latest from friends',
 <dl>${Object.entries(BODY).map(([k, [l, u]]) => `<div><dt class="sub">${l}</dt><dd>${p[k] ? esc(p[k]) + ` <small>${u}</small>` : '–'}</dd></div>`).join('')}</dl></div>
 ${panel('Journal', days.length ? count(days.length, 'day') + ' logged' : '', list('Journal', days.map(on => {
       const d = daysBetween(on, s.now), c = visits(d), w = workout(d), m = say(d, { month: 'long', ...(on.slice(0, 4) === s.now.slice(0, 4) ? {} : { year: 'numeric' }) }), h = m !== month && month ? `<h2>${m}</h2>` : ''; month = m;
-      const up = c.filter(x => x.sent).map(x => x.c.g), lines = [c.length && count(c.length, 'climb') + (up.length ? `, up to V${Math.max(...up)}` : ''), w.length && w.map(x => esc(s.ex[x[0]][0])).join(', ')].filter(Boolean);
-      return h + row('day:' + on, `${say(d, { day: 'numeric' })}<small>${say(d, { weekday: 'short' })}</small>`, lines[0], lines[1] || '');
+      const up = c.filter(x => x.sent).map(x => x.c.g), names = [...new Set(c.map(x => x.c.name).filter(Boolean))].map(esc).join(', '), sum = count(c.length, 'climb') + (up.length ? `, up to V${Math.max(...up)}` : '');
+      const lines = [c.length && (names ? [names, sum] : [sum, '']), w.length && [esc(dayName(d)), w.map(x => esc(s.ex[x[0]][0])).join(', ')]].filter(Boolean);
+      return h + row('day:' + on, `${say(d, { day: 'numeric' })}<small>${say(d, { weekday: 'short' })}</small>`, ...lines[0], lines[1] ? `<span class="line more">${lines[1][0]}</span><span class="sub">${lines[1][1]}</span>` : '');
     }), 'Every day you climb or train shows up here.'), 'sent')}`;
   }
 };
@@ -196,7 +199,7 @@ ${lab('Exercises', f.items.length ? 'Tap one to change it' : '')}${f.items.lengt
     return `${bar('Cancel', p ? 'Project' : f.mode ? 'Edit climb' : 'New climb')}
 <div class="hero over">${p ? '<i></i>' : step('g', -1, 'Lower grade', f.g < 1)}<div class="num" aria-live="polite">V${f.g}</div>${p ? '<i></i>' : step('g', 1, 'Higher grade', f.g > 16)}
 <div class="ticks" aria-hidden="true">${Array.from({ length: 18 }, (_, i) => `<i class="${i <= f.g ? 'on' : ''}" style="height:${10 + i}px"></i>`).join('')}</div></div>
-<div class="sheet"><div class="tries"><div><h2>${p ? 'Attempts today' : f.n0 ? 'Attempts that day' : 'Attempts'}</h2><div class="sub">${p ? f.n0 + ' before' : f.n0 ? f.n0 + ' on other days' : f.n === 1 ? 'Flash if sent now' : '&nbsp;'}</div></div>${step('n', -1, 'Fewer attempts', f.n < 2)}<div class="n" aria-live="polite">${f.n}</div>${step('n', 1, 'More attempts')}</div>
+<div class="sheet"><input type="text" id="name" aria-label="Climb name" placeholder="Name this climb" autocomplete="off" maxlength="40" value="${esc(f.name || '')}"><div class="tries"><div><h2>${p ? 'Attempts today' : f.n0 ? 'Attempts that day' : 'Attempts'}</h2><div class="sub">${p ? f.n0 + ' before' : f.n0 ? f.n0 + ' on other days' : f.n === 1 ? 'Flash if sent now' : '&nbsp;'}</div></div>${step('n', -1, 'Fewer attempts', f.n < 2)}<div class="n" aria-live="polite">${f.n}</div>${step('n', 1, 'More attempts')}</div>
 ${lab('Wall', f.wall ? '' : 'Choose one to save')}<div class="pickrow">${WALL.map(w => act('wall', w, f.wall === w)).join('')}</div>
 ${lab('Holds')}<div class="pickrow">${HOLDS.map(t => act('tag', t, f.tags.includes(t))).join('')}</div>
 ${lab('Movement')}<div class="pickrow">${MOVES.map(t => act('tag', t, f.tags.includes(t))).join('')}</div>
@@ -229,7 +232,7 @@ ${lab('Name')}<input type="text" id="name" autocomplete="given-name" aria-label=
   day(f) {
     const c = visits(f.day), w = workout(f.day);
     return `${bar('Back', short(f.day))}<div class="page" style="padding-bottom:12px"><div class="focus" style="height:21cqh"></div>
-${c.length ? panel('Climbs', count(c.length, 'climb'), list('Climbs', c.map(climbRow)), 'sent') : ''}${w.length ? panel('Training', count(w.length, 'exercise'), list('Training', w.map(exRow)), 'sent') : ''}</div>`;
+${c.length ? panel('Climbs', count(c.length, 'climb'), list('Climbs', c.map(climbRow)), 'sent') : ''}${w.length ? panel(esc(dayName(f.day)), count(w.length, 'exercise'), list('Training', w.map(exRow)), 'sent') : ''}</div>`;
   },
   backup() {
     const age = backupAge();
@@ -309,7 +312,7 @@ ${s.ask ? `<div class="ask" role="alertdialog" aria-modal="true" aria-labelledby
 const typing = () => ui.querySelector('input:focus,textarea:focus');
 const keep = () => JSON.stringify({ ...s, toast: null, ask: null });
 const toast = (text, back) => { s.toast = { text, back }; clearTimeout(timer); timer = setTimeout(() => { s.toast = null; if (!typing()) draw(); }, 6000); };
-const sig = f => [f.g, f.n, f.wall, f.tags, f.note, f.photo].join('|');
+const sig = f => [f.g, f.n, f.wall, f.tags, f.note, f.photo, f.name || ''].join('|');
 const open = o => { if (o.t === 'climb') o.was = sig(o); s.over.push(o); return 1; };
 const near = (ex, day) => { const a = s.sets.filter(x => x.ex === ex && x.day >= day), d = Math.min(...a.map(x => x.day)), l = a.filter(x => x.day === d).pop(); return l || { kg: 0, reps: s.ex[ex][2] ? 10 : 5, mm: s.ex[ex][4] ? 20 : 0 }; };
 
@@ -412,14 +415,14 @@ const ACT = {
   keepplan(v) {
     const b = keep(), f = top(), p = { id: f.id || uid(), at: f.at || tick(), name: f.name.trim() || autoName(f.items), last: +v ? s.now : f.last, items: f.items };
     s.plans = f.id ? s.plans.map(x => x.id === p.id ? p : x) : [p, ...s.plans]; s.over = []; s.view = 'Training';
-    if (+v) { s.today = [...p.items.map(x => ({ ...x })), ...s.today.filter(x => !p.items.some(y => y.ex === x.ex))]; s.todayDate = s.now; }
+    if (+v) { s.today = [...p.items.map(x => ({ ...x, w: p.name })), ...s.today.filter(x => !p.items.some(y => y.ex === x.ex))]; s.todayDate = s.now; }
     toast(p.name + (+v ? ' started' : ' saved'), b); return 1;
   },
   askplan() { s.ask = { title: 'Delete this workout?', text: 'The sets you already logged stay in your journal.', no: 'Keep it', yes: 'Delete', then: 'delplan' }; },
   delplan() { const f = s.over.pop(); s.plans = s.plans.filter(x => x.id !== f.id); toast('Workout deleted'); return 1; },
   drop() { const b = keep(), f = s.over.pop(); s.today = s.today.filter(x => x.ex !== f.ex); toast('Removed from today', b); return 1; },
   hide() { const b = keep(); s.hidden = s.now; toast('Focus hidden for today', b); },
-  new() { return open({ t: 'climb', g: s.last, n: 1, n0: 0, wall: null, tags: [], note: null, photo: null, log: [] }); },
+  new() { return open({ t: 'climb', g: s.last, n: 1, n0: 0, wall: null, tags: [], note: null, photo: null, log: [], name: '' }); },
   project(v) { const c = s.climbs.find(x => x.id === v); return open({ ...c, t: 'climb', mode: 'project', on: s.now, n0: c.n, n: 1, tags: [...c.tags] }); },
   edit(v) { const [id, on] = v.split('@'), c = s.climbs.find(x => x.id === id), n = c.log.find(l => l.date === on).n; return open({ ...c, t: 'climb', mode: 'edit', on, n, n0: c.n - n, early: on !== c.log.at(-1).date, tags: [...c.tags] }); },
   g(v) { const f = top(); f.g = Math.min(17, Math.max(0, f.g + +v)); }, n(v) { const f = top(); f.n = Math.max(1, f.n + +v); },
@@ -428,7 +431,7 @@ const ACT = {
     const f = top(), b = JSON.parse(keep()), sent = +v, on = f.mode === 'edit' ? f.on : s.now; b.over.pop();
     /* a second go at a project on the same day adds to that day */
     const same = f.log.find(l => l.date === on), log = same ? f.log.map(l => l === same ? { ...l, n: f.mode === 'edit' ? f.n : l.n + f.n } : l) : [...f.log, { date: on, n: f.n }];
-    const c = { id: f.id || uid(), at: f.mode === 'edit' ? f.at : tick(), g: f.g, sent, wall: f.wall, tags: f.tags, note: f.note?.trim() || null, photo: f.photo, log }, n = attempts(c);
+    const c = { id: f.id || uid(), at: f.mode === 'edit' ? f.at : tick(), g: f.g, sent, wall: f.wall, tags: f.tags, note: f.note?.trim() || null, photo: f.photo, log, name: f.name?.trim() || null }, n = attempts(c);
     if (f.mode === 'edit') s.climbs = s.climbs.map(x => x.id === c.id ? c : x); else { s.climbs = [c, ...s.climbs.filter(x => x.id !== c.id)]; if (!f.mode) s.last = f.g; if (sent) navigator.vibrate?.(30); }
     s.over.pop(); toast(f.mode === 'edit' ? `V${c.g} updated` : !sent ? `V${c.g} saved to projects` : n === 1 ? `V${c.g} flashed` : `V${c.g} sent in ${n} attempts`, JSON.stringify(b)); return 1;
   },
@@ -444,7 +447,7 @@ const ACT = {
     const l = !day && !s.sets.some(x => !x.day && x.ex === v) && s.today.find(x => x.ex === v) || near(v, day); return open({ t: 'ex', ex: v, day, kg: l.kg, reps: l.reps, mm: l.mm });
   },
   kg(v) { const f = top(); f.kg += +v; if (!s.ex[f.ex][3]) f.kg = Math.max(0, f.kg); }, reps(v) { const f = top(); f.reps = Math.max(1, f.reps + +v); }, mm(v) { const f = top(); f.mm = EDGES[EDGES.indexOf(f.mm) + +v] || f.mm; },
-  addset() { const f = top(); s.sets.push({ id: uid(), at: tick(), date: localDate(date(f.day)), ex: f.ex, kg: f.kg, reps: f.reps, mm: f.mm }); },
+  addset() { const f = top(), w = !f.day && s.today.find(x => x.ex === f.ex)?.w || s.sets.find(x => x.day === f.day && x.ex === f.ex)?.w; s.sets.push({ id: uid(), at: tick(), date: localDate(date(f.day)), ex: f.ex, kg: f.kg, reps: f.reps, mm: f.mm, ...(w && { w }) }); },
   unset(v) { const b = keep(); s.sets = s.sets.filter(x => x.id !== v); toast('Set removed', b); },
   prog(v) { s.prog = +v; return 1; }, pex(v) { s.pex = v; },
   day(v) { return open({ t: 'day', day: daysBetween(v, s.now) }); },

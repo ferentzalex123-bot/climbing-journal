@@ -102,8 +102,9 @@ export function news(j) {
 
 /* The saved form: one record per climb, set, workout and own exercise, plus three single ones. `day` is worked out again on every load. */
 export const blank = () => ({ prof: { name: '', height: '', weight: '', span: '', photo: null }, climbs: [], sets: [], plans: [], ex: { ...EXERCISES }, today: [], todayDate: null, last: 2, hidden: null, backup: null });
-const pickKeys = (o, keys) => Object.fromEntries(keys.map(k => [k, o[k]]));
-const KEYS = { climb: ['id', 'at', 'g', 'sent', 'wall', 'tags', 'note', 'photo', 'log'], set: ['id', 'at', 'date', 'ex', 'kg', 'reps', 'mm'], plan: ['id', 'at', 'name', 'last', 'items'] };
+const pickKeys = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
+const KEYS = { climb: ['id', 'at', 'g', 'sent', 'wall', 'tags', 'note', 'photo', 'log', 'name'], set: ['id', 'at', 'date', 'ex', 'kg', 'reps', 'mm', 'w'], // w: name of the workout it was done in; new keys go last, or every old record would look changed
+  plan: ['id', 'at', 'name', 'last', 'items'] };
 export const toRecords = s => [
   ...s.climbs.map(c => ({ type: 'climb', ...pickKeys(c, KEYS.climb) })), ...s.sets.map(x => ({ type: 'set', ...pickKeys(x, KEYS.set) })), ...s.plans.map(p => ({ type: 'plan', ...pickKeys(p, KEYS.plan) })),
   ...Object.entries(s.ex).filter(([id]) => !Object.hasOwn(EXERCISES, id)).map(([id, [name, zone, sec]]) => ({ type: 'exercise', id, name, zone, sec })),
@@ -127,12 +128,13 @@ const isId = v => typeof v === 'string' && /^[\w-]{1,64}$/.test(v), num = (v, lo
 const isDate = v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && !isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v), text2 = (v, max) => typeof v === 'string' && v.length <= max, at = v => num(v, 0, 1e14);
 function checker(records, photo) {
   const known = new Set([...Object.keys(EXERCISES), ...records.filter(r => r.type === 'exercise').map(r => r.id)]);
+  const named = v => v == null || text2(v, 60);
   const amounts = x => known.has(x.ex) && num(x.kg, -500, 1000) && int(x.reps, 1, 10000) && (!x.mm || EDGES.includes(x.mm));
-  const items = a => { need(Array.isArray(a) && a.length <= 100 && a.every(x => x && amounts(x) && int(x.sets, 1, 100))); return a.map(x => pickKeys({ ...x, mm: x.mm || 0 }, ['ex', 'sets', 'reps', 'kg', 'mm'])); };
+  const items = a => { need(Array.isArray(a) && a.length <= 100 && a.every(x => x && amounts(x) && int(x.sets, 1, 100) && named(x.w))); return a.map(x => pickKeys({ ...x, mm: x.mm || 0 }, ['ex', 'sets', 'reps', 'kg', 'mm', 'w'])); };
   const CHECK = {
-    climb(r) { need(at(r.at) && int(r.g, 0, 17) && WALL.includes(r.wall) && Array.isArray(r.tags) && r.tags.every(t => HOLDS.includes(t) || MOVES.includes(t)) && (r.note == null || text2(r.note, 5000)) && photo(r.photo) && Array.isArray(r.log) && r.log.length && r.log.every((l, i) => l && isDate(l.date) && int(l.n, 1, 10000) && (!i || l.date > r.log[i - 1].date)));
+    climb(r) { need(at(r.at) && int(r.g, 0, 17) && WALL.includes(r.wall) && Array.isArray(r.tags) && r.tags.every(t => HOLDS.includes(t) || MOVES.includes(t)) && named(r.name) && (r.note == null || text2(r.note, 5000)) && photo(r.photo) && Array.isArray(r.log) && r.log.length && r.log.every((l, i) => l && isDate(l.date) && int(l.n, 1, 10000) && (!i || l.date > r.log[i - 1].date)));
       return { ...pickKeys(r, KEYS.climb), sent: r.sent ? 1 : 0, tags: [...new Set(r.tags)], note: r.note || null, photo: r.photo || null, log: r.log.map(l => ({ date: l.date, n: l.n })) }; },
-    set(r) { need(at(r.at) && isDate(r.date) && amounts(r)); return { ...pickKeys(r, KEYS.set), mm: r.mm || 0 }; },
+    set(r) { need(at(r.at) && isDate(r.date) && amounts(r) && named(r.w)); return { ...pickKeys(r, KEYS.set), mm: r.mm || 0 }; },
     plan(r) { need(at(r.at) && text2(r.name, 60) && (r.last == null || isDate(r.last))); return { ...pickKeys(r, KEYS.plan), last: r.last ?? null, items: items(r.items) }; },
     exercise(r) { need(!Object.hasOwn(EXERCISES, r.id) && text2(r.name, 60) && r.name.trim() && int(r.zone, 0, 5)); return { id: r.id, name: r.name, zone: r.zone, sec: r.sec ? 1 : 0 }; },
     profile(r) { need(r.id === 'profile' && text2(r.name, 60) && photo(r.photo) && Object.keys(BODY).every(k => text2(r[k], 5) && bodyOk(k, r[k]))); return { ...pickKeys(r, ['id', 'name', ...Object.keys(BODY)]), photo: r.photo || null }; },
