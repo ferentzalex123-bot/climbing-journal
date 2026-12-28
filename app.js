@@ -1,9 +1,9 @@
-import { WALL, HOLDS, MOVES, ZONES, EDGES, BODY, FORMAT, VERSION, localDate, daysBetween, attempts, bodyOk, analyse, highest, usualFlash, KITS, tailor, suggest, BOARDS, GOALS, boardPlan, shifted, months, trend, pullUp, pullUps, news, toRecords, fromRecords, blank, readBackup, goodRecords } from './logic.js';
+import { WALL, HOLDS, MOVES, ZONES, EDGES, BODY, FORMAT, VERSION, localDate, daysBetween, attempts, bodyOk, analyse, highest, usualFlash, find, G, grades, nextGrade, useFont, EXERCISES, KITS, tailor, suggest, BOARDS, GOALS, boardPlan, boardState, shifted, months, trend, pullUp, pullUps, news, toRecords, fromRecords, blank, readBackup, goodRecords } from './logic.js';
 import * as store from './store.js';
 import * as cloud from './cloud.js';
 
 const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
-const PLUS = svg('<path d="M12 5v14M5 12h14"/>'), MINUS = svg('<path d="M5 12h14"/>'), CHECK = svg('<path d="m4 13 5 5L20 6"/>'), NEXT = svg('<path d="m8 4 8 8-8 8"/>'), CLOSE = svg('<path d="M5 5l14 14M19 5 5 19"/>'), CAMERA = svg('<path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/>');
+const PLUS = svg('<path d="M12 5v14M5 12h14"/>'), MINUS = svg('<path d="M5 12h14"/>'), CHECK = svg('<path d="m4 13 5 5L20 6"/>'), NEXT = svg('<path d="m8 4 8 8-8 8"/>'), CLOSE = svg('<path d="M5 5l14 14M19 5 5 19"/>'), SEARCH = svg('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'), CAMERA = svg('<path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/>');
 const ICON = {
   Today: '<path fill="currentColor" stroke-width="2" d="M2.5 19.5 9.5 5l4.3 8 2.2-3 5.5 9.5z"/>',
   Training: '<path fill="currentColor" stroke="none" d="M8.2 9.6h7.6a7 7 0 0 1 1.5 10.6c-.5.5-1 .8-1.7.8H8.4c-.7 0-1.2-.3-1.7-.8A7 7 0 0 1 8.2 9.6z"/><path stroke-width="2.6" d="M8.6 10.5 7.8 5.8C7.6 4.3 8.4 3.4 9.8 3.4h4.4c1.4 0 2.2.9 2 2.4l-.8 4.7"/>',
@@ -24,6 +24,8 @@ const boxed = !installed && /; wv\)|FBAN|FBAV|Instagram|iP(hone|ad)(?!.*Safari)|
 /* s: the journal, plus what is on screen. Climbs and sets also carry `day`, counted back from today, and `n` or `zone`; redate() fills them in. */
 let s, timer, clock = 0, shot, backupFile, incoming, installPrompt, photoUrl = new Map(), adding = 0, busy = 0, crew = {}; // adding: pictures still being made smaller, saving waits for them; busy: waiting for the server
 const uid = () => crypto.randomUUID(), tick = () => clock = Math.max(Date.now(), clock + 1);
+const stamp = on => on === s.now ? tick() : Date.parse(on + 'T12:00') + s.climbs.length + s.sets.length; // something from another day belongs to that day for friends too, in the order it was added
+const apple = !installed && (/iPhone|iPad/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const top = () => s.over[s.over.length - 1];
 function fill(j, now) {
   for (const c of j.climbs) { c.n = attempts(c); c.day = daysBetween(c.log.at(-1).date, now); }
@@ -58,7 +60,7 @@ const facing = id => id && photoUrl.has(id) ? ` style="background-image:url(${ph
 /* climbs; one worked over several days shows on each of them, with that day's attempts */
 const kind = c => [c.wall, ...c.tags].join(', '), called = c => c.name ? esc(c.name) : kind(c);
 const visits = day => s.climbs.flatMap(c => c.log.filter(l => daysBetween(l.date, s.now) === day).map(l => ({ c, l, sent: c.sent && l === c.log.at(-1) })));
-const climbRow = ({ c, l, sent, fade }) => row(`edit:${c.id}@${l.date}`, fade == null ? 'V' + c.g : `<span class="heat" style="--f:${fade}">V${c.g}</span>`, called(c), (c.name ? kind(c) + ', ' : '') + (!sent ? 'Not yet, ' + tries(l.n) : c.n === 1 ? 'Flash' : tries(c.n)));
+const climbRow = ({ c, l, sent, fade }) => row(`edit:${c.id}@${l.date}`, fade == null ? G(c.g) : `<span class="heat" style="--f:${fade}">${G(c.g)}</span>`, called(c), (c.name ? kind(c) + ', ' : '') + (!sent ? 'Project, ' + tries(l.n) : c.n === 1 ? 'Flash' : tries(c.n)));
 
 /* training */
 const load = (e, kg, ex = s.ex) => ex[e][3] ? (kg ? (kg > 0 ? '+' : '−') + Math.abs(kg) + ' kg' : 'Body weight') : kg + ' kg';
@@ -87,29 +89,32 @@ const calendar = days => {
   const turn = (n, name, off) => `<button class="step${n > 0 ? ' prev' : ''}" data-do="month:${n}" aria-label="${name}"${off ? ' disabled' : ''}>${NEXT}</button>`;
   const cell = i => {
     const on = `${key}-${String(i).padStart(2, '0')}`, now = on === s.now ? ' now' : '', at = i === 1 ? ` style="grid-column-start:${(first.getDay() + 6) % 7 + 1}"` : '';
-    if (!has.has(on)) return `<span class="${now}"${at}>${i}</span>`;
+    if (!has.has(on)) return on > s.now ? `<span${at}>${i}</span>` : `<button class="none${now}"${at} data-do="day:${on}" aria-label="${say(-until(on), { day: 'numeric', month: 'long' })}, nothing logged">${i}</button>`;
     const d = -until(on), c = visits(d).length, w = workout(d).length, e = dates(on);
     return `<button class="${c ? 'wall' : ''}${w ? ' gym' : ''}${e.length ? ' date' : ''}${now}"${at} data-do="day:${on}" aria-label="${say(d, { day: 'numeric', month: 'long' })}, ${[c && count(c, 'climb'), w && esc(dayName(d)), ...e.map(x => esc(x.title))].filter(Boolean).join(', ')}">${i}</button>`;
   };
-  return `<section class="panel month" aria-label="Journal"><header><div><h2 aria-live="polite">${first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</h2><p class="sub"><i class="wall"></i>Climbing<i class="gym"></i>Training${dates().length ? '<i class="date"></i>Event' : ''}</p></div><div class="minis">${turn(1, 'Month before', back >= 0 && (!days.length || key <= days.at(-1).slice(0, 7)))}${turn(-1, 'Month after', back <= 0 && (!days.length || key >= days[0].slice(0, 7)))}</div></header>
+  return `<section class="panel month" aria-label="Journal"><header><div><h2 aria-live="polite">${first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</h2><p class="sub"><span><i class="wall"></i>Climbing</span><span><i class="gym"></i>Training</span>${dates().length ? '<span><i class="date"></i>Event</span>' : ''}</p></div><div class="minis">${turn(1, 'Month before', back >= 24 && (!days.length || key <= days.at(-1).slice(0, 7)))}${turn(-1, 'Month after', back <= 0 && (!days.length || key >= days[0].slice(0, 7)))}</div></header>
 <div class="cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => `<small>${x}</small>`).join('')}${Array.from({ length: new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate() }, (_, i) => cell(i + 1)).join('')}</div></section>`;
 };
 /* standard plans: untouched ones are worked out from the journal each time, a changed one is kept as a copy with `base` */
 const kitLast = id => { const a = s.sets.filter(x => x.w === KITS[id].name).map(x => x.day); return a.length ? Math.min(...a) : null; };
 const kitWhen = id => { const d = kitLast(id); return s.today.some(t => t.w === KITS[id].name) ? 'Started today' : d == null ? 'Not done yet' : d === 0 ? 'Done today' : d === 1 ? 'Done yesterday, rest today' : `Last done ${ago(d)}, ready again`; };
+const kitName = id => `<span class="kit ${id}">${KITS[id].name}</span>`;
 const kitNow = () => Object.keys(KITS).filter(id => s.today.some(t => t.w === KITS[id].name));
 /* the plan someone follows: the last one done in the past three weeks */
 const kitMine = () => Object.keys(KITS).filter(id => kitLast(id) < 22 && kitLast(id) != null).sort((a, b) => kitLast(a) - kitLast(b))[0];
-/* climbing plans: the one started today keeps the grades it began with, or a new best would move them halfway through */
-const boardNow = () => s.boards[0]?.last === s.now ? s.boards[0] : null;
-const span = g => `V${g} to V${Math.min(17, g + 1)}`, worked = g => s.climbs.filter(c => c.g >= g && c.at >= s.boards[0].at && c.log.some(l => l.date === s.now)).length;
+/* climbing plans: a started one waits in Projects until its climbs are done, then shows in Sent today for the rest of that day. It keeps the grades it began with, or a new best would move them halfway through */
+const started = () => s.boards.flatMap((b, i) => { const x = boardState(b, !i, s.climbs); return x && (!x.done || x.done === s.now) ? [{ ...b, ...x }] : []; }), running = id => started().find(b => b.id === id);
+const boardRow = b => row('board:' + b.id, b.did + '/' + b.n, `<span class="kit ${b.id.split('-')[1]}">${boardPlan(b.id, s.climbs).name}</span>`, (b.done ? 'Done, ' : '') + span(b.g));
+const both = (plans, climbs) => [plans && count(plans, 'plan'), (climbs || !plans) && count(climbs, 'climb')].filter(Boolean).join(', ');
+const span = g => `${G(g)} to ${G(Math.min(17, g + 1))}`;
 const workouts = () => new Set(s.sets.map(x => x.date)).size;
 
 /* profile */
 const face = id => `<span class="face"${facing(id)}>${photoUrl.has(id) ? '' : CAMERA}</span>`;
 const clean = v => v.trim().replace(',', '.');
 const wrong = f => Object.entries(BODY).filter(([k]) => !bodyOk(k, clean(f[k]))).map(([, [l, u, lo, hi]]) => `${l} goes from ${lo} to ${hi} ${u}.`).join(' ');
-const PRIVATE = () => cloud.me ? 'Your group sees your name and picture. Height, weight and wingspan stay private.' : 'Everything here is optional and stays on this phone.';
+const PRIVATE = () => cloud.me ? 'Your group sees your name and picture, never your height, weight or wingspan.' : 'Everything here is optional and stays on this phone.';
 
 /* friends: their journals, worked out once for each change that comes in */
 const friends = () => {
@@ -124,11 +129,11 @@ const friends = () => {
 const pal = id => friends().find(f => f.id === id);
 const live = f => Math.abs(Date.now() - f.at) < 72e5;
 const shown = f => f.last == null ? f.climbs || f.training ? 'Nothing logged yet' : 'Shares only their name' : (live(f) ? 'At the gym now' : ago(f.last)) + (f.n ? ', ' + count(f.n, 'climb') : ', training');
-const grade = g => g == null ? '–' : 'V' + g, plus = kg => kg == null ? '–' : kg > 0 ? '+' + kg : kg < 0 ? '−' + -kg : '0';
-const crewRow = f => `<button class="mate" data-do="friend:${f.id}" aria-label="${esc(f.name)}, ${f.hi == null ? '' : `highest V${f.hi}, `}${shown(f).toLowerCase()}"><span class="face"${f.face ? ` style="background-image:url(${f.face})"` : ''}>${f.face ? '' : esc([...f.name][0])}</span><span><b>${esc(f.name)}</b><span class="sub${live(f) ? ' on' : ''}">${shown(f)}</span></span><b>${grade(f.hi)}</b></button>`;
+const grade = g => g == null ? '–' : G(g), plus = kg => kg == null ? '–' : kg > 0 ? '+' + kg : kg < 0 ? '−' + -kg : '0';
+const crewRow = f => `<button class="mate" data-do="friend:${f.id}" aria-label="${esc(f.name)}, ${f.hi == null ? '' : `highest ${G(f.hi)}, `}${shown(f).toLowerCase()}"><span class="face"${f.face ? ` style="background-image:url(${f.face})"` : ''}>${f.face ? '' : esc([...f.name][0])}</span><span><b>${esc(f.name)}</b><span class="sub${live(f) ? ' on' : ''}">${shown(f)}</span></span><b>${grade(f.hi)}</b></button>`;
 const when = at => { const m = Math.max(0, Math.floor((Date.now() - at) / 6e4)); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 720 ? Math.floor(m / 60) + ' h ago' : ago(daysBetween(localDate(new Date(at)), s.now)).toLowerCase(); };
 const newsRow = (f, x) => {
-  if (x.climb) { const c = x.climb; return row('friend:' + f.id, 'V' + c.g, esc(f.name) + (x.first ? ` sent a first V${c.g}` : c.n === 1 ? ' flashed it' : ` sent it in ${tries(c.n)}`), kind(c) + ', ' + when(x.at)); }
+  if (x.climb) { const c = x.climb; return row('friend:' + f.id, G(c.g), esc(f.name) + (x.first ? ` sent a first ${G(c.g)}` : c.n === 1 ? ' flashed it' : ` sent it in ${tries(c.n)}`), kind(c) + ', ' + when(x.at)); }
   const y = x.set, e = f.j.ex[y.ex]; return row('friend:' + f.id, y.kg ? e[3] ? plus(y.kg) : y.kg : y.reps, `${esc(f.name)} beat their best in ${esc(e[0].toLowerCase())}`, `${amount(y, f.j.ex)}, ${load(y.ex, y.kg, f.j.ex).replace('Body', 'body')}, ${when(x.at)}`);
 };
 const duo = (name, theirs, mine, show, height, label) => { const m = Math.max(...[...theirs, ...mine].map(x => height(x.g)), 1); return `<div class="months duo" role="img" aria-label="${label}: ${theirs.map((x, i) => `${x.name} ${name} ${show(x.g)}, you ${show(mine[i].g)}`).join('; ')}">${theirs.map((x, i) => `<div class="${i === 7 ? 'now' : ''}"><b>${show(x.g)}</b><i><u style="--v:${height(x.g) / m}"></u><u class="you" style="--v:${height(mine[i].g) / m}"></u></i>${x.name}</div>`).join('')}</div>`; };
@@ -139,29 +144,29 @@ const backupAge = () => s.backup == null ? null : daysBetween(localDate(new Date
 
 const VIEW = {
   Today() {
-    const sent = s.climbs.filter(c => !c.day && c.sent), pro = s.climbs.filter(c => !c.sent).sort((x, y) => y.g - x.g), board = boardNow();
+    const sent = s.climbs.filter(c => !c.day && c.sent), pro = s.climbs.filter(c => !c.sent && !c.off).sort((x, y) => y.g - x.g), plans = started(), todo = plans.filter(b => !b.done), done = plans.filter(b => b.done);
     return `${head('Today', short(0))}
 ${big('new', 'Add climb')}
-${board ? `<button class="log quiet" data-do="boardnow"><span>${boardPlan(board.id, s.climbs).name}<span class="sub">${span(board.g)}, ${worked(board.g)} of ${count(board.n, 'climb')}</span></span><i>${NEXT}</i></button>` : more('boards', 'Climbing plans')}
-${pro.length ? panel('Projects', count(pro.length, 'climb'), list('Projects', pro.map(c => row('project:' + c.id, 'V' + c.g, called(c), (c.name ? kind(c) + ', ' : '') + tries(c.n)))), 'sent projects') : ''}
-${panel('Sent today', count(sent.length, 'climb'), list('Sent today', hardest(visits(0).filter(v => v.sent)).map(climbRow), 'Climbs you send show up here. The ones you mark Not yet wait above as projects.'), 'sent')}`;
+${more('boards', 'Climbing plans')}
+${pro.length + todo.length ? panel('Projects', both(todo.length, pro.length), list('Projects', [...todo.map(boardRow), ...pro.map(c => row('project:' + c.id, G(c.g), called(c), (c.name ? kind(c) + ', ' : '') + tries(c.n)))]), 'sent projects') : ''}
+${panel('Sent today', both(done.length, sent.length), list('Sent today', [...done.map(boardRow), ...hardest(visits(0).filter(v => v.sent)).map(climbRow)], 'Climbs you send show up here. The ones you save as a project wait above. Forgot a day? Tap it on the calendar in Profile.'), 'sent')}`;
   },
   Training() {
     const now = session(), on = kitNow(), mine = kitMine(), saved = s.plans.filter(p => p.last !== s.now && !p.base).map(p => row('plan:' + p.id, svg(ICON.Training), esc(p.name), count(p.items.length, 'exercise') + ', ' + (p.last == null ? 'not done yet' : since(daysBetween(p.last, s.now)).toLowerCase())));
     return `${head('Training', short(0))}
 ${big('plan:new', 'New workout')}
 ${more('kits', 'Training plans')}
-<div class="panel sent"><header><div><h2>Today’s workout</h2>${on.length ? `<p class="sub">${on.map(id => KITS[id].name).join(', ')}</p>` : ''}</div><button class="add" data-do="pick">Add exercise</button></header>${list('Today’s workout', [...now, ...(mine && !on.includes(mine) && kitLast(mine) ? [row('kit:' + mine, svg(ICON.Training), KITS[mine].name, kitWhen(mine))] : []), ...(saved.length ? [now.length ? '<h2>Saved workouts</h2>' : '<p class="sub">Tap a saved workout to start it.</p>', ...saved] : [])], 'Choose a training plan or make a workout above, or add a single exercise. Each set is saved as you go.')}</div>`;
+<div class="panel sent"><header><div><h2>Today’s workout</h2>${on.length ? `<p class="sub">${on.map(kitName).join(', ')}</p>` : ''}</div><button class="add" data-do="pick">Add exercise</button></header>${list('Today’s workout', [...now, ...(mine && !on.includes(mine) && kitLast(mine) ? [row('kit:' + mine, svg(ICON.Training), kitName(mine), kitWhen(mine))] : []), ...(saved.length ? [now.length ? '<h2>Saved workouts</h2>' : '<p class="sub">Tap a saved workout to start it.</p>', ...saved] : [])], 'Choose a training plan or make a workout above, or add a single exercise. Each set is saved as you go.')}</div>`;
   },
   Progress() {
     const t = `<div class="toggle">${['Climbing', 'Training'].map((l, i) => `<button data-do="prog:${i}" aria-pressed="${s.prog === i}">${l}</button>`).join('')}</div>`, a = analyse(s.climbs, s.sets);
     if (!s.prog) {
       if (!s.climbs.length) return `${head('Progress', 'No climbs yet', t)}<div class="gap"></div>${panel('Not enough data', '', '<p class="empty">Your highest grade shows up after your first send. Strong and weak need 5 climbs each in 3 styles.</p>')}`;
-      const m = months(s.climbs, s.now), hi = highest(s.climbs), flash = usualFlash(s.climbs), v = g => g == null ? '–' : 'V' + g;
-      const side = (title, tags) => `<div><h2>${title}</h2>${tags.slice(0, 2).map(x => `<p><span>${x.name}</span><span class="sub">${x.state === 'idle' ? since(x.last) : x.grade == null ? 'No sends' : `<b>V${x.grade}</b>`}</span></p>`).join('') || `<p class="sub">${a.enough ? 'None stands out' : 'Not enough data yet'}</p>`}</div>`;
+      const m = months(s.climbs, s.now), hi = highest(s.climbs), flash = usualFlash(s.climbs), v = g => g == null ? '–' : G(g);
+      const side = (title, tags) => `<div><h2>${title}</h2>${tags.slice(0, 2).map(x => `<p><span>${x.name}</span><span class="sub">${x.state === 'idle' ? since(x.last) : x.grade == null ? 'No sends' : `<b>${G(x.grade)}</b>`}</span></p>`).join('') || `<p class="sub">${a.enough ? 'None stands out' : 'Not enough data yet'}</p>`}</div>`;
       return `${head('Progress', count(s.climbs.length, 'climb'), t)}<div class="marks over"><div><div class="num">${v(hi)}</div><p class="sub">Highest sent</p></div><div><div class="k">${v(flash)}</div><p class="sub">Usual flash</p></div></div>
 ${panel('Climbs by style', 'Last 8 weeks', web(a.tags.map(x => ({ name: x.name, n: x.count, weak: x.state === 'weak' || x.state === 'idle' })), 'Climbs by style, last 8 weeks'), 'radar')}
-<div class="panel chart slim"><h2>${trend(m)}</h2>${bars(m.map(x => [x.name, x.g == null ? 0 : x.g + 1, v(x.g)]), 'Highest grade sent each month: ' + m.map(x => x.name + ' ' + (x.g == null ? 'none' : 'V' + x.g)).join(', '))}</div>
+<div class="panel chart slim"><h2>${trend(m)}</h2>${bars(m.map(x => [x.name, x.g == null ? 0 : x.g + 1, v(x.g)]), 'Highest grade sent each month: ' + m.map(x => x.name + ' ' + (x.g == null ? 'none' : G(x.g))).join(', '))}</div>
 <div class="panel across brief">${side('Strong', a.strong)}${side('Weak', [...a.weak.slice(0, a.idle.length ? 1 : 2), ...a.idle])}</div>`;
     }
     const used = Object.keys(s.ex).filter(id => s.sets.some(x => x.ex === id)), e = used.includes(s.pex) ? s.pex : used[0];
@@ -175,8 +180,8 @@ ${panel('Sets by zone', 'Last 8 weeks', web(a.zones.map(z => ({ name: z.name, n:
   },
   Friends() {
     const me = cloud.me;
-    if (!me?.group) return `${head('Friends', 'No group yet', me ? '<button class="mini" data-do="sharing">Account</button>' : '')}<div class="push"></div><div class="panel"><h2>${cloud.moved ? 'Your account is on another phone now' : 'See how your friends climb'}</h2><p style="margin:4px 0 12px">${cloud.moved ? 'The journal on this phone stays here, but it is no longer saved online.' : 'Start a group and invite them, or type the code a friend sent you. No email, no password.'}</p>
-<div class="two" style="margin:0"><button class="go" data-do="group:start">Start a group</button><button class="go p" data-do="group:join">I have a code</button></div>${me ? '' : '<button class="link" style="margin-bottom:-8px" data-do="bring">Bring my account to this phone</button>'}</div>`;
+    if (!me?.group) return `${head('Friends', 'Not in a group', me ? '<button class="mini" data-do="sharing">Account</button>' : '')}<div class="push"></div><div class="panel"><h2>${cloud.moved ? 'Your account is on another phone now' : 'See how your friends climb'}</h2><p style="margin:4px 0 12px">${cloud.moved ? 'The journal on this phone stays here, but it is no longer saved online.' : 'You join with a code from someone in the group. No email, no password. Your journal works without a group too.'}</p>
+<button class="go p full" style="margin:0" data-do="group:join">I have a code</button><div class="links" style="margin-bottom:-8px"><button class="link" data-do="group:start">Start the group</button>${me ? '' : '<button class="link" data-do="bring">Bring my account here</button>'}</div></div>`;
     const all = friends(), next = cloud.events.filter(e => e.day >= s.now), feed = all.flatMap(f => news(f.j).slice(0, 30).map(x => [f, x])).sort((a, b) => b[1].at - a[1].at).slice(0, 30);
     return `${head('Friends', cloud.fresh() ? 'Updated just now' : cloud.at ? (cloud.offline ? 'No signal, updated ' : 'Updated ') + when(cloud.at) : cloud.offline ? 'No signal' : 'Updating', '<div class="minis"><button class="mini" data-do="sharing">Sharing</button><button class="mini" data-do="invite">Invite</button></div>')}
 ${panel('Your group', count(all.length + 1, 'member'), list('Your group', all.map(crewRow), 'Only you so far. Tap Invite and send the code to your friends.', ' crew'), 'sent')}
@@ -186,7 +191,7 @@ ${panel('Latest', feed.length ? 'Newest first' : '', list('Latest from friends',
   Profile() {
     const days = [...new Set([...s.climbs.flatMap(c => c.log.map(l => l.date)), ...s.sets.map(x => x.date), ...dates().map(e => e.day)])].sort().reverse(), p = s.prof, age = backupAge();
     return `${head('Profile', cloud.me ? cloud.waiting ? count(cloud.waiting, 'change') + ' waiting for signal' : 'Saved online' : age == null ? 'No backup yet' : 'Last backup ' + ago(age).toLowerCase(), '<div class="minis"><button class="mini" data-do="backup">Backup</button><button class="mini" data-do="profile">Edit</button></div>')}
-<div class="panel me"><div class="who">${face(p.photo)}<div><h2>${esc(p.name) || 'Add your name'}</h2><p class="sub">${count(s.climbs.length, 'climb')}, ${count(workouts(), 'workout')}</p></div></div>
+<div class="panel me"><div class="who">${face(p.photo)}<div><h2>${esc(p.name) || 'Add your name'}</h2><p class="sub">${count(s.climbs.length, 'climb')}, ${count(workouts(), 'workout')}</p></div><button class="step find" data-do="find" aria-label="Find a climb">${SEARCH}</button></div>
 <dl>${Object.entries(BODY).map(([k, [l, u]]) => `<div><dt class="sub">${l}</dt><dd>${p[k] ? esc(p[k]) + ` <small>${u}</small>` : '–'}</dd></div>`).join('')}</dl></div>
 ${calendar(days)}`;
   }
@@ -200,24 +205,24 @@ const lastTime = (ex, day) => { const p = s.sets.filter(x => x.ex === ex && x.da
 const OVER = {
   boards(f) {
     const level = boardPlan(f.where + '-power', s.climbs);
-    return `${bar('Back', 'Climbing plans')}<div class="page kits" style="padding-bottom:16px"><div class="panel"><div class="pickrow three">${Object.entries(BOARDS).map(([w, b]) => act('where', w, f.where === w, b.name)).join('')}</div></div>
-${Object.entries(GOALS).map(([g, x]) => { const id = f.where + '-' + g, mine = s.boards.find(b => b.id === id), now = boardNow()?.id === id, p = boardPlan(id, s.climbs, mine); return `<button class="panel" data-do="board:${id}"><header><h2>${x.name}</h2>${now ? '<span class="sub on">Today</span>' : ''}</header><span>${x.goal}</span><span class="sub">${count(now ? mine.n : p.n, 'climb')}, ${span(now ? mine.g : p.g)}${mine?.last && !now ? '. Last done ' + ago(daysBetween(mine.last, s.now)).toLowerCase() : ''}</span></button>`; }).join('')}
-<p class="panel sub">${level.best == null ? 'You have no sends yet, so the grades are a guess. Change them to fit you.' : level.recent == null ? 'Nothing sent in the last 8 weeks, so the grades start two lower than your best.' : 'Grades follow your hardest send of the last 8 weeks.'} One or two of these a week is plenty. This is general guidance, not medical advice.</p></div>`;
+    return `${bar('Back', 'Climbing plans')}<div class="page kits" style="padding-bottom:16px"><div class="panel"><div class="pickrow three">${Object.entries(BOARDS).map(([w, b]) => act('where', w, f.where === w, b.name)).join('')}</div>
+<div class="items">${Object.entries(GOALS).map(([g, x]) => { const id = f.where + '-' + g, now = running(id); return `<button class="row bare" data-do="board:${id}"><span><h2><span class="kit ${g}">${x.name}</span></h2><span class="sub">${x.goal}</span></span><small class="sub${now ? ' on' : ''}">${now ? now.done ? 'Done' : now.did + ' of ' + now.n : span(boardPlan(id, s.climbs, s.boards.find(b => b.id === id)).g)}</small>${NEXT}</button>`; }).join('')}</div></div>
+<div class="panel"><h2>Good to know</h2><p class="sub">${level.best == null ? 'You have no sends yet, so the grades are a guess. Change them to fit you.' : level.recent == null ? 'Nothing sent in the last 8 weeks, so the grades start two lower than your best.' : 'Grades follow your hardest send of the last 8 weeks. You can change them in each plan.'}</p><p class="sub" style="margin-top:8px">One or two of these a week is plenty. This is general guidance, not medical advice.</p></div></div>`;
   },
   board(f) {
-    const p = boardPlan(f.id, s.climbs), now = boardNow()?.id === f.id, weak = analyse(s.climbs, s.sets).weak.find(t => !Object.hasOwn({ Slab: 1, Vertical: 1, Overhang: 1 }, t.name)), changed = f.g !== f.g0 || f.n !== f.n0;
+    const p = boardPlan(f.id, s.climbs), i = s.boards.findIndex(b => b.id === f.id), mine = s.boards[i], now = running(f.id), weak = analyse(s.climbs, s.sets).weak.find(t => !Object.hasOwn({ Slab: 1, Vertical: 1, Overhang: 1 }, t.name)), changed = f.g !== f.g0 || f.n !== f.n0, last = mine && (boardState(mine, !i, s.climbs)?.done || mine.last);
     return `${bar('Back', p.name)}<div class="push"></div><div class="sheet"><h2>${p.goal}</h2><p style="margin-top:4px">${p.how}</p><p style="margin-top:8px">Warm up first for 15 to 20 minutes, ending with easy climbs. ${p.tip}${weak ? ` Include some ${weak.name.toLowerCase()} climbs, your weak style.` : ''}</p>${p.care ? `<p class="care">${p.care}</p>` : ''}
-<div style="margin-top:12px">${dial('n', 'Climbs', now ? worked(f.g) + ' done today' : '&nbsp;', f.n, f.n < 2, f.n > 29)}${dial('g', 'Grade', span(f.g), 'V' + f.g, f.g < 1, f.g > 16)}</div>
-<div class="two" style="margin-top:16px">${now ? '<button class="go" data-do="stopboard">Stop plan</button>' : '<button class="go" data-do="pop">Cancel</button>'}${now && !changed ? '<button class="go p" data-do="new">Add climb</button>' : `<button class="go p" data-do="startboard">${now ? 'Save' : 'Start today'}</button>`}</div></div>`;
+<div style="margin-top:12px">${dial('n', 'Climbs', now ? boardState({ ...mine, g: f.g }, !i, s.climbs).did + ' done' : last ? 'Last done ' + ago(daysBetween(last, s.now)).toLowerCase() : '&nbsp;', f.n, f.n < 2, f.n > 29)}${dial('g', 'Grade', span(f.g), G(f.g), f.g < 1, f.g > 16)}</div>
+<div class="two" style="margin-top:16px">${now ? `<button class="go" data-do="stopboard">${now.done ? 'Remove' : 'Stop plan'}</button>` : '<button class="go" data-do="pop">Cancel</button>'}${now && !changed && (!i || now.done) ? '<button class="go p" data-do="new">Add climb</button>' : `<button class="go p" data-do="startboard">${!now ? 'Start today' : changed ? 'Save' : 'Continue'}</button>`}</div></div>`;
   },
   kits() {
-    const best = suggest(s.climbs, s.sets), ids = Object.keys(KITS).sort((a, b) => (b === best?.id) - (a === best?.id));
-    return `${bar('Back', 'Training plans')}<div class="page kits" style="padding-bottom:16px">${ids.map(id => { const k = KITS[id], copy = s.plans.some(p => p.base === id); return `<button class="panel" data-do="kit:${id}"><header><h2>${k.name}</h2>${id === best?.id ? '<span class="sub on">Suggested</span>' : ''}</header><span>${k.goal}</span><span class="sub">${id === best?.id ? best.why + '. ' : ''}${count(k.items.length, 'exercise')}, twice a week${copy ? ', changed by you' : ''}. ${kitWhen(id)}.</span></button>`; }).join('')}
-<p class="panel sub">Weights come from your own journal and you can change everything. When every set feels easy, add 2.5 kg and the plan remembers it. Keep climbing: strength helps, but it does not replace time on the wall. This is general guidance, not medical advice.</p></div>`;
+    const best = suggest(s.climbs, s.sets)?.id;
+    return `${bar('Back', 'Training plans')}<div class="page kits" style="padding-bottom:16px"><div class="panel"><div class="items">${Object.keys(KITS).map(id => `<button class="row bare" data-do="kit:${id}"><span><h2>${kitName(id)}</h2><span class="sub">${KITS[id].goal}</span></span>${id === best ? '<small class="sub">Suggested</small>' : ''}${NEXT}</button>`).join('')}</div></div>
+<div class="panel"><h2>Good to know</h2><p class="sub">Do a plan twice a week. Weights come from your own journal and you can change everything. When every set feels easy, add 2.5 kg and the plan remembers it.</p><p class="sub" style="margin-top:8px">Keep climbing: strength helps, but it does not replace time on the wall. This is general guidance, not medical advice.</p></div></div>`;
   },
   plan(f) {
-    const k = KITS[f.base], weak = k && analyse(s.climbs, s.sets).weak.find(t => k.styles.includes(t.name) && t.grade != null);
-    if (k) return `${bar('Cancel', k.name)}<div class="push"></div><div class="sheet"><h2>${k.goal}</h2><p style="margin-top:4px">${k.rest}</p>${k.care ? `<p class="care">${k.care}</p>` : ''}${weak ? `<p style="margin-top:8px">On the wall: add 3 or 4 ${weak.name.toLowerCase()} climbs around V${weak.grade}.</p>` : ''}
+    const k = KITS[f.base], best = k && suggest(s.climbs, s.sets), weak = k && analyse(s.climbs, s.sets).weak.find(t => k.styles.includes(t.name) && t.grade != null);
+    if (k) return `${bar('Cancel', k.name)}<div class="push"></div><div class="sheet"><h2>${k.goal}</h2><p style="margin-top:4px">${k.rest}</p>${k.care ? `<p class="care">${k.care}</p>` : ''}${best?.id === f.base && !weak ? `<p style="margin-top:8px">Suggested for you: ${best.why[0].toLowerCase() + best.why.slice(1)}.</p>` : ''}${weak ? `<p style="margin-top:8px">On the wall: add 3 or 4 ${weak.name.toLowerCase()} climbs around ${G(weak.grade)}, your weak style.</p>` : ''}
 ${lab('Exercises', 'Tap one to change it')}<div class="items planned">${f.items.map((x, i) => row('item:' + i, x.sets + '×', esc(s.ex[x.ex][0]), detail(x))).join('')}</div>
 <div class="links"><button class="link" data-do="pick">Add exercise</button>${f.id ? '<button class="link" data-do="resetkit">Back to standard</button>' : ''}</div>
 <div class="two"><button class="go" data-do="keepplan:0"${f.items.length && f.dirty ? '' : ' disabled'}>Save</button><button class="go p" data-do="keepplan:1"${f.items.length ? '' : ' disabled'}>${f.dirty ? 'Save and start' : 'Start today'}</button></div></div>`;
@@ -233,16 +238,17 @@ ${lab('Exercises', f.items.length ? 'Tap one to change it' : '')}${f.items.lengt
 <div class="two" style="margin-top:16px">${f.i == null ? '<button class="go" data-do="pop">Cancel</button>' : '<button class="go" data-do="cut">Remove</button>'}<button class="go p" data-do="apply">${f.i == null ? 'Add to workout' : 'Save'}</button></div></div>`;
   },
   climb(f) {
-    const p = f.mode === 'project';
-    return `${bar('Cancel', p ? 'Project' : f.mode ? 'Edit climb' : 'New climb')}
-<div class="hero over">${p ? '<i></i>' : step('g', -1, 'Lower grade', f.g < 1)}<div class="num" aria-live="polite">V${f.g}</div>${p ? '<i></i>' : step('g', 1, 'Higher grade', f.g > 16)}
-<div class="ticks" aria-hidden="true">${Array.from({ length: 18 }, (_, i) => `<i class="${i <= f.g ? 'on' : ''}" style="height:${10 + i}px"></i>`).join('')}</div></div>
-<div class="sheet"><input type="text" id="name" aria-label="Climb name" placeholder="Name this climb" autocomplete="off" maxlength="40" value="${esc(f.name || '')}"><div class="tries"><div><h2>${p ? 'Attempts today' : f.n0 ? 'Attempts that day' : 'Attempts'}</h2><div class="sub">${p ? f.n0 + ' before' : f.n0 ? f.n0 + ' on other days' : f.n === 1 ? 'Flash if sent now' : '&nbsp;'}</div></div>${step('n', -1, 'Fewer attempts', f.n < 2)}<div class="n" aria-live="polite">${f.n}</div>${step('n', 1, 'More attempts')}</div>
-${lab('Wall', f.wall ? '' : 'Choose one to save')}<div class="pickrow">${WALL.map(w => act('wall', w, f.wall === w)).join('')}</div>
+    const p = f.mode === 'project', more = f.mode ? `${f.sent ? '' : `<button class="link" data-do="archive"${adding ? ' disabled' : ''}>${f.off ? 'Back to projects' : 'Archive'}</button>`}<button class="link" data-do="askclimb">Delete climb</button>` : '';
+    return `${bar('Cancel', p ? 'Project' : f.mode ? 'Edit climb' : f.on ? 'Climb on ' + say(-until(f.on), { day: 'numeric', month: 'short' }) : 'New climb')}
+<div class="hero over">${p ? '<i></i>' : step('g', -1, 'Lower grade', !f.g)}<div class="num" aria-live="polite">${G(f.g).replace('+', '<small>+</small>')}</div>${p ? '<i></i>' : step('g', 1, 'Higher grade', f.g === 17)}
+<div class="ticks" aria-hidden="true">${grades().map((g, i, all) => `<i class="${g <= f.g ? 'on' : ''}"${p ? '' : ` data-do="grade:${g}"`} style="--h:${((10 + 18 * i / (all.length - 1)) * (G(g).endsWith('+') ? .55 : 1)).toFixed(1)}px"></i>`).join('')}</div></div>
+<div class="sheet tight"><div class="named"><input type="text" id="name" aria-label="Climb name" placeholder="Name this climb" autocomplete="off" maxlength="40" value="${esc(f.name || '')}">${f.note == null ? '<button class="link" data-do="note" aria-label="Add photo or note">Photo or note</button>' : ''}</div>
+${f.note == null ? '' : `<div class="noted"><textarea id="note" aria-label="Note" placeholder="Beta, what to try next" maxlength="2000">${esc(f.note)}</textarea><button data-do="photo" aria-label="${f.photo ? 'Change' : 'Add'} photo"${facing(f.photo)}>${photoUrl.has(f.photo) ? '' : CAMERA}</button></div>`}<div class="tries"><div><h2>${p ? 'Attempts today' : f.n0 || f.on && !f.mode ? 'Attempts that day' : 'Attempts'}</h2><div class="sub">${p ? f.n0 + ' before' : f.n0 ? f.n0 + ' on other days' : f.n === 1 ? 'Flash if sent now' : '&nbsp;'}</div></div>${step('n', -1, 'Fewer attempts', f.n < 2)}<div class="n" aria-live="polite">${f.n}</div>${step('n', 1, 'More attempts')}</div>
+<div class="pickrow"><div><h2>Wall</h2><div class="sub">${f.wall ? '' : 'Pick one'}</div></div>${WALL.map(w => act('wall', w, f.wall === w)).join('')}</div>
 ${lab('Holds')}<div class="pickrow">${HOLDS.map(t => act('tag', t, f.tags.includes(t))).join('')}</div>
 ${lab('Movement')}<div class="pickrow">${MOVES.map(t => act('tag', t, f.tags.includes(t))).join('')}</div>
-${f.note == null ? `<div class="links"><button class="link" data-do="note">Add photo or note</button>${f.mode ? '<button class="link" data-do="askclimb">Delete climb</button>' : ''}</div>` : `<div class="noted"><textarea id="note" aria-label="Note" placeholder="Beta, conditions, what to try next" maxlength="2000">${esc(f.note)}</textarea><button data-do="photo" aria-label="${f.photo ? 'Change' : 'Add'} photo"${facing(f.photo)}>${photoUrl.has(f.photo) ? '' : CAMERA}</button></div>${f.mode ? '<button class="link" data-do="askclimb">Delete climb</button>' : ''}`}
-${f.early ? `<button class="go p full" style="margin-top:8px" data-do="save:${f.sent}"${adding ? ' disabled' : ''}>Save</button>` : `<div class="two"><button class="go" data-do="save:0"${f.wall && !adding ? '' : ' disabled'}>Not yet</button><button class="go p" data-do="save:1"${f.wall && !adding ? '' : ' disabled'}>Sent</button></div>`}</div>`;
+${more && `<div class="links">${more}</div>`}
+${f.early ? `<button class="go p full" style="margin-top:8px" data-do="save:${f.sent}"${adding ? ' disabled' : ''}>Save</button>` : `<div class="two"><button class="go" data-do="save:0"${f.wall && !adding ? '' : ' disabled'}>${f.off ? 'Save' : 'Project'}</button><button class="go p" data-do="save:1"${f.wall && !adding ? '' : ' disabled'}>Sent</button></div>`}</div>`;
   },
   pick(f) {
     const zones = analyse(s.climbs, s.sets).zones;
@@ -258,24 +264,37 @@ ${lab('Measured in')}<div class="pickrow">${['Reps', 'Seconds'].map((z, i) => ac
     return `${bar(f.day ? 'Back' : 'Done', esc(e[0]))}${weight(f)}
 <div class="sheet">${dials(f, lastTime(f.ex, f.day))}
 ${lab(f.day ? 'Sets on ' + short(f.day) : 'Sets today', t ? a.length + ' of ' + t.sets : a.length || '')}${a.length ? `<div class="items sets" role="region" tabindex="0" aria-label="Sets">${a.map((x, i) => `<div><span class="sub">${i + 1}</span><span>${amount(x)}${x.mm ? ', ' + x.mm + ' mm' : ''}</span><span>${load(x.ex, x.kg)}</span><button data-do="unset:${x.id}" aria-label="Remove set ${i + 1}">${CLOSE}</button></div>`).join('')}</div>` : t ? '<button class="link" style="margin:0" data-do="drop">Remove from today</button>' : '<p class="empty" style="padding:0">Set the weight and reps, then add your first set.</p>'}
+${Object.hasOwn(EXERCISES, f.ex) ? '' : '<button class="link" style="margin:0" data-do="own">Rename exercise</button>'}
 <div class="two"><button class="go" data-do="pop">Done</button><button class="go p" data-do="addset">Add set</button></div></div>`;
+  },
+  own(f) {
+    const used = inUse(f.id);
+    return `${bar('Cancel', 'Your exercise')}<div class="push"></div><div class="sheet">
+${lab('Name')}<input type="text" id="name" aria-label="Exercise name" value="${esc(f.name)}" maxlength="30">
+${lab('Zone')}<div class="pickrow three">${ZONES.map((z, i) => act('zone', i, f.zone === i, z)).join('')}</div>
+${used ? '<p style="margin-top:12px">It is in your journal or in a workout, so it cannot be deleted.</p>' : '<button class="link" data-do="delown">Delete exercise</button>'}<button class="go p full" data-do="saveown"${ready(f) ? '' : ' disabled'}>Save</button></div>`;
+  },
+  find(f) {
+    return `${bar('Back', 'Find a climb')}<div class="page" style="padding-bottom:12px"><div class="panel sent"><input type="text" id="q" aria-label="Find a climb" placeholder="Name, grade, wall, hold or note" autocomplete="off" maxlength="60" value="${esc(f.q)}"><div id="found">${found(f.q)}</div></div></div>`;
   },
   profile(f) {
     return `${bar('Cancel', 'Edit profile')}<div class="push"></div><div class="sheet">
 <button class="who pic" data-do="photo">${face(f.photo)}<span>${f.photo ? 'Change picture' : 'Add a picture'}</span></button>
 ${lab('Name')}<input type="text" id="name" autocomplete="given-name" aria-label="Name" maxlength="20" value="${esc(f.name)}">
 <div class="body">${Object.entries(BODY).map(([k, [l, u]]) => `<label><span><b>${l}</b> ${u}</span><input type="text" id="${k}" inputmode="decimal" autocomplete="off" maxlength="5" value="${esc(f[k])}"></label>`).join('')}</div>
-<p id="wrong" role="status">${wrong(f) || PRIVATE()}</p><button class="go p full" data-do="saveprofile"${wrong(f) || adding ? ' disabled' : ''}>Save</button></div>`;
+${lab('Grades')}<div class="pickrow">${['V scale', 'Font'].map((l, i) => act('scale', i, f.font === i, l)).join('')}</div>
+<p id="wrong" role="status" style="margin-top:8px">${wrong(f) || PRIVATE()}</p><button class="go p full" data-do="saveprofile"${wrong(f) || adding ? ' disabled' : ''}>Save</button></div>`;
   },
   day(f) {
     const c = visits(f.day), w = workout(f.day), e = dates(localDate(date(f.day)));
     return `${bar('Back', short(f.day))}<div class="page" style="padding-bottom:12px"><div class="gap" style="height:21cqh"></div>
-${e.length ? `<div class="panel"><h2>${e.length > 1 ? 'Events' : 'Event'}</h2><div class="items">${e.map(eventRow).join('')}</div></div>` : ''}${c.length ? panel('Climbs', count(c.length, 'climb'), list('Climbs', hardest(c).map(climbRow)), 'sent') : ''}${w.length ? panel(esc(dayName(f.day)), count(w.length, 'exercise'), list('Training', w.map(exRow)), 'sent') : ''}</div>`;
+${e.length ? `<div class="panel"><h2>${e.length > 1 ? 'Events' : 'Event'}</h2><div class="items">${e.map(eventRow).join('')}</div></div>` : ''}${c.length ? panel('Climbs', count(c.length, 'climb'), list('Climbs', hardest(c).map(climbRow)), 'sent') : ''}${w.length ? panel(esc(dayName(f.day)), count(w.length, 'exercise'), list('Training', w.map(exRow)), 'sent') : ''}
+${f.day < 0 ? '' : `<div class="panel">${c.length || w.length ? '' : '<h2>Nothing logged</h2><p class="sub" style="margin:4px 0 12px">Add what you climbed or trained that day.</p>'}<div class="two" style="margin:0"><button class="go" data-do="pick">Add exercise</button><button class="go p" data-do="new:${localDate(date(f.day))}">Add climb</button></div></div>`}</div>`;
   },
   backup() {
     const age = backupAge();
     return `${bar('Back', 'Backup')}<div class="hero over" style="grid-template-columns:1fr"><div class="num">${cloud.me ? cloud.waiting : age ?? '–'}</div><p class="wide">${cloud.me ? `change${cloud.waiting === 1 ? '' : 's'} waiting for signal` : age == null ? 'No backup yet' : (age === 1 ? 'day' : 'days') + ' since your last backup'}</p></div>
-<div class="sheet">${cloud.me ? '<h2>Your journal is saved online</h2><p style="margin-top:4px">It also stays on this phone, so you can log without signal. Climb photos are only on this phone: Export makes a file with everything, photos too.</p>' : '<h2>Your journal lives only on this phone</h2><p style="margin-top:4px">Export makes one file with everything, pictures too. Keep it in Drive or iCloud, so a lost phone does not take your journal with it.</p>'}
+<div class="sheet">${cloud.me ? '<h2>Your journal is saved online</h2><p style="margin-top:4px">It also stays on this phone, so you can log without signal. Climb photos are only on this phone: Export makes a file with everything, photos too.</p>' : '<h2>Your journal lives only on this phone</h2><p style="margin-top:4px">Export makes one file with everything, pictures too. Keep it in Drive or iCloud, so a lost phone does not take your journal with it.</p>'}${apple ? '<p style="margin-top:8px">In Safari it is not safe for long: Safari can delete a page’s data when you do not open it for 7 days. Export, install the app, then import there.</p>' : ''}
 <div class="items across"><div><span>${count(s.climbs.length, 'climb')}</span><span class="sub">In your journal</span></div><div><span>${count(workouts(), 'workout')}</span><span class="sub">In your journal</span></div></div>
 ${installed ? '' : '<button class="link" data-do="install">Put the app on your home screen</button>'}
 <div class="two"${installed ? ' style="margin-top:16px"' : ''}><button class="go" data-do="choosefile">Import</button><button class="go p" data-do="export">Export</button></div></div>`;
@@ -284,7 +303,7 @@ ${installed ? '' : '<button class="link" data-do="install">Put the app on your h
     return `${bar('Cancel', f.join ? 'Join a group' : 'Start a group')}<div class="push"></div><div class="sheet">
 ${s.prof.name ? '' : `${lab('Your name')}<input type="text" id="name" autocomplete="given-name" aria-label="Your name" placeholder="What your friends call you" maxlength="20" value="${esc(f.name)}">`}
 ${f.join ? `${lab('Code from a friend')}<input type="text" id="invite" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Code from a friend" placeholder="KT7 4QM" maxlength="9" value="${esc(f.invite)}">` : ''}
-<p${f.join || !s.prof.name ? '' : ' style="margin-top:4px"'}>Your group sees your name, picture, climbs and training. Notes and measurements are saved online too, but only for you. Climb photos stay on this phone.</p><button class="go p full" data-do="enter"${ready(f) ? '' : ' disabled'}>${busy ? 'One moment' : f.join ? 'Join group' : 'Start group'}</button></div>`;
+${f.join ? '' : '<p style="margin:4px 0 8px">This app has room for one group. If it already exists, ask someone in it for the code.</p>'}<p>Your group sees your name, picture, climbs and training. Notes and measurements are saved online too: your group never sees them, but the person who runs the app could. Climb photos stay on this phone.</p><button class="go p full" data-do="enter"${ready(f) ? '' : ' disabled'}>${busy ? 'One moment' : f.join ? 'Join group' : 'Start group'}</button></div>`;
   },
   bring(f) {
     return `${bar('Cancel', 'Your account')}<div class="push"></div><div class="sheet">
@@ -293,8 +312,8 @@ ${lab('Recovery code')}<input type="text" id="code" autocapitalize="characters" 
   },
   recovery() {
     return `${bar('Done', 'Recovery code')}<div class="hero over" style="grid-template-columns:1fr"><div class="num code long">${cloud.spaced(cloud.restore, 4).replace(/^(.{9}) /, '$1<br>')}</div></div>
-<div class="sheet"><h2>Keep this code somewhere safe</h2><p style="margin-top:4px">If you lose this phone, the code brings your journal and group to the next one. There is no other way back in. Whoever has it can open your account, so keep it to yourself.</p>
-<div class="two" style="margin-top:16px"><button class="go" data-do="copy">Copy code</button><button class="go p" data-do="pop">I saved it</button></div></div>`;
+<div class="sheet"><h2>Keep this code somewhere safe</h2><p style="margin-top:4px">If you lose this phone, the code brings your journal and group to the next one. There is no other way back in. Whoever has it can open your account, so keep it to yourself.</p>${cloud.next ? '<p style="margin-top:8px" role="status">A new code is on its way. It shows here when you have signal.</p>' : ''}<button class="link" data-do="askrestore">Make a new recovery code</button>
+<div class="two"><button class="go" data-do="copy">Copy code</button><button class="go p" data-do="pop">I saved it</button></div></div>`;
   },
   invite() {
     const until = cloud.me.until, old = until < Date.now();
@@ -305,7 +324,7 @@ ${lab('Recovery code')}<input type="text" id="code" autocapitalize="characters" 
   sharing() {
     const me = cloud.me, all = friends();
     return `${bar('Back', me.group ? 'Sharing' : 'Account')}<div class="push"></div><div class="sheet">
-${lab('Friends see')}<div class="pickrow">${[['climbs', 'Climbs'], ['training', 'Training']].map(([k, l]) => act('share', k, me[k], l)).join('')}</div><p style="margin-top:8px">${me.climbs || me.training ? 'Notes, climb photos and body measurements always stay private.' : 'Your friends see only your name and picture.'}</p>
+${lab('Friends see')}<div class="pickrow">${[['climbs', 'Climbs'], ['training', 'Training']].map(([k, l]) => act('share', k, me[k], l)).join('')}</div><p style="margin-top:8px">${me.climbs || me.training ? 'Your group never sees notes, climb photos or body measurements.' : 'Your friends see only your name and picture.'}</p>
 ${me.group ? `${lab('Your group', count(all.length + 1, 'member'))}${all.length ? `<div class="items sets people" role="region" tabindex="0" aria-label="Your group">${all.map(f => `<div><span>${esc(f.name)}</span>${me.owner ? `<button data-do="askkick:${f.id}" aria-label="Remove ${esc(f.name)} from the group">${CLOSE}</button>` : ''}</div>`).join('')}</div>` : ''}<button class="link" style="margin-top:0" data-do="askleave">Leave group</button>` : ''}
 ${lab('Account')}<div class="two" style="margin:0"><button class="go" data-do="askaccount">Delete account</button><button class="go" data-do="recovery">Recovery code</button></div></div>`;
   },
@@ -339,27 +358,31 @@ ${lab('Description', 'Optional')}<textarea id="note" class="tall" aria-label="De
       : f.os ? boxed ? ['Open this page in Chrome', 'It cannot be installed from inside another app.', list([['Tap Copy link.'], ['Open Chrome and paste the link.'], ['Tap Install there.']]) + '<button class="go p full" data-do="copylink">Copy link</button>']
         : ['Install the app', 'It opens full screen from its own icon and works offline.', f.how && !prompt ? list([['Open the browser menu.', dots], ['Tap Install app or Add to Home screen.', add], ['Open Climbing from its new icon.']]) : '<button class="go p full" data-do="getapp">Install</button>']
       : boxed || f.help ? ['Open this page in Safari', boxed ? 'On an iPhone the app installs only from Safari.' : 'Add to Home Screen is missing in private tabs and in pages opened inside another app.', (boxed ? '<p style="margin-top:12px">Tap Open in Safari. If nothing happens, copy the link and paste it in Safari.</p>' : list([['Tap Open in Safari. If nothing happens, copy the link and paste it in Safari.'], ['Still missing? Scroll to the end of the Share list, tap Edit Actions and add it.']])) + `<div class="two" style="margin-top:16px">${copy}<button class="go p" data-do="safari">Open in Safari</button></div>`]
-      : ['Add it to your home screen', 'iPhones install web apps from Safari’s own Share menu.', list([['Tap <b>Share</b> in Safari’s bar. If you don’t see it, tap the three dots first.', share], ['Scroll down and tap <b>Add to Home Screen</b>.', add], ['Tap <b>Add</b>, then open Climbing from its new icon.']]) + '<button class="link full" style="margin-top:8px" data-do="nohome">I can’t find Add to Home Screen</button>'];
+      : ['Add it to your home screen', 'iPhones install web apps from Safari’s own Share menu.', `<p style="margin:12px 0">${s.climbs.length + s.sets.length ? 'The installed app starts empty. Export your journal first, in Profile, Backup, then import it there.' : 'Do it before you log anything: the installed app starts empty, and Safari can delete a page’s data when you do not open it for 7 days.'}</p>` + list([['Tap <b>Share</b> in Safari’s bar. If you don’t see it, tap the three dots first.', share], ['Scroll down and tap <b>Add to Home Screen</b>.', add], ['Tap <b>Add</b>, then open Climbing from its new icon.']]) + '<button class="link full" style="margin-top:8px" data-do="nohome">I can’t find Add to Home Screen</button>'];
     return `<div class="page" style="padding-bottom:12px">${head('Climbing journal', 'Log climbs between attempts, even offline.')}<div class="push"></div>
 <div class="panel" aria-live="polite"><h2>${title}</h2><p class="sub" style="font-size:15px;margin:4px 0 ${f.done ? 0 : 12}px">${text}</p>${f.done ? '' : `<div class="pickrow">${['iPhone', 'Android'].map((l, i) => act('os', i, f.os === i, l)).join('')}</div>`}
 ${body}<button class="link full" style="margin-top:${f.os || f.help || boxed ? 8 : 0}px" data-do="pop">${f.done ? 'Continue in the browser' : 'Continue without installing'}</button></div></div>`;
   }
 };
 
+const inUse = id => [...s.sets, ...s.today, ...s.plans.flatMap(p => p.items)].some(x => x.ex === id);
+const found = q => { const a = find(s.climbs, q); return `<p class="sub" role="status">${count(a.length, 'climb')}${a.length > 60 ? ', the newest 60 are below' : ''}</p>${list('Climbs found', a.slice(0, 60).map(c => row(`edit:${c.id}@${c.log.at(-1).date}`, G(c.g), called(c), say(c.day, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + (!c.sent ? c.off ? 'archived' : 'project' : c.n === 1 ? 'flash' : tries(c.n)))), s.climbs.length ? 'No climb has all of these words. Try fewer.' : 'Your climbs show up here once you log them.')}`; };
+
 /* what has to be typed before the sheet can go on */
-const ready = f => !busy && (f.t === 'newevent' ? f.name.trim() && /^\d{4}-\d\d-\d\d$/.test(f.date) && f.date >= s.now : f.t === 'bring' ? cloud.plain(f.code).length === 16 : (s.prof.name || f.name.trim()) && (!f.join || cloud.plain(f.invite).length === 6));
+const ready = f => !busy && (f.t === 'own' ? f.name.trim() : f.t === 'newevent' ? f.name.trim() && /^\d{4}-\d\d-\d\d$/.test(f.date) && f.date >= s.now : f.t === 'bring' ? cloud.plain(f.code).length === 16 : (s.prof.name || f.name.trim()) && (!f.join || cloud.plain(f.invite).length === 6));
 
 /* The photo stays outside .ui, so a redraw never reloads it and the climb can animate. */
 const height = g => .66 - .24 * (Math.min(17, g) / 17) ** .7;
 function draw(up) {
-  while (top()?.t === 'day' && !visits(top().day).length && !workout(top().day).length && !dates(localDate(date(top().day))).length) s.over.pop();
+  useFont(s.font);
+  while (top()?.t === 'day' && top().day < 0 && !dates(localDate(date(top().day))).length) s.over.pop();
   const gone = { friend: f => !cloud.me?.group || !pal(f.id), invite: () => !cloud.me?.group, sharing: () => !cloud.me, recovery: () => !cloud.me, event: f => !cloud.events.some(e => e.id === f.id), newevent: () => !cloud.me?.group };
   while (gone[top()?.t]?.(top())) s.over.pop(); // a friend who left, or an account that moved
-  const key = ui.contains(document.activeElement) && document.activeElement.dataset.do, y = [...ui.querySelectorAll('.list,.sheet')].map(e => e.scrollTop), f = top(), zoom = f && !['day', 'install', 'friend', 'kits', 'boards'].includes(f.t);
+  const key = ui.contains(document.activeElement) && document.activeElement.dataset.do, y = [...ui.querySelectorAll('.list,.sheet')].map(e => e.scrollTop), f = top(), zoom = f && !['day', 'install', 'friend', 'kits', 'boards', 'find'].includes(f.t);
   phone.classList.toggle('climb', !!zoom);
   if (zoom) scene.style.setProperty('--y', height(f.t === 'climb' ? f.g : f.t === 'ex' ? 2 + 2 * s.sets.filter(x => x.ex === f.ex && x.day === f.day).length : f.t === 'target' ? 2 + 2 * f.sets : f.t === 'plan' ? 2 + 2 * f.items.length : 6));
   ui.innerHTML = `<div class="ui"${s.ask ? ' inert' : ''}>${f ? OVER[f.t](f) : `<div class="page">${VIEW[s.view]()}</div><nav class="tabs">${Object.keys(ICON).map(k => `<button data-do="tab:${k}"${k === s.view ? ' aria-current="page"' : ''}>${svg(ICON[k])}${k}</button>`).join('')}</nav>`}
-${s.toast ? `<div class="toast" role="status"${f ? ' style="bottom:auto;top:56px"' : ''}><span>${esc(s.toast.text)}</span>${s.toast.back ? '<button data-do="undo">Undo</button>' : ''}</div>` : ''}</div>
+${s.toast ? `<div class="toast" role="status"${f ? ` style="${f.t === 'find' ? 'bottom:12px' : 'bottom:auto;top:56px'}"` : ''}><span>${esc(s.toast.text)}</span>${s.toast.back ? '<button data-do="undo">Undo</button>' : ''}</div>` : ''}</div>
 ${s.ask ? `<div class="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask"><div><h2 id="ask">${s.ask.title}</h2><p class="sub">${s.ask.text}</p><div class="two"><button class="go" data-do="no">${s.ask.no}</button><button class="go p" data-do="yes">${s.ask.yes}</button></div></div></div>` : ''}`;
   if (!up) ui.querySelectorAll('.list,.sheet').forEach((e, i) => { e.scrollTop = y[i] || 0; });
   if (s.ask) ui.querySelector('[data-do=no]').focus();
@@ -445,6 +468,8 @@ const ACT = {
   },
   friend(v) { return open({ t: 'friend', id: v }); }, half(v) { s.half = +v; return 1; }, invite() { return open({ t: 'invite' }); }, sharing() { return open({ t: 'sharing' }); }, recovery() { return open({ t: 'recovery' }); },
   copy() { navigator.clipboard.writeText(cloud.spaced(cloud.restore, 4)).then(() => toast('Code copied'), () => toast('Not copied. Write it down instead.')).then(() => draw()); },
+  askrestore() { s.ask = { title: 'Make a new recovery code?', text: 'The one you saved before stops working.', no: 'Keep it', yes: 'Make a new one', then: 'newrestore' }; },
+  newrestore() { online(cloud.newRestore, () => toast('This is your new code. Save it now.')); },
   sendinvite() {
     const url = location.origin + location.pathname, text = `Join my climbing group. Open the link, put the app on your home screen, then go to Friends, I have a code: ${cloud.spaced(cloud.me.code, 3)}`;
     (navigator.share ? navigator.share({ text, url }) : navigator.clipboard.writeText(text + ' ' + url).then(() => toast('Invite copied'))).catch(e => { if (e.name !== 'AbortError') toast('Not shared. Send the link and the code yourself.'); }).then(() => draw());
@@ -463,8 +488,8 @@ const ACT = {
   leavegroup() { online(cloud.leave, () => { s.over = []; toast('You left the group'); return 1; }); },
   askaccount() { s.ask = { title: 'Delete your account?', text: 'This removes your online copy and takes you out of the group, for good. The journal on this phone stays.', no: 'Keep it', yes: 'Delete', then: 'delaccount' }; },
   delaccount() { online(cloud.deleteAccount, () => { s.over = []; toast('Account deleted. Your journal stays on this phone.'); return 1; }); },
-  profile() { return open({ t: 'profile', ...s.prof }); },
-  saveprofile() { const f = top(), b = JSON.parse(keep()); b.over.pop(); s.prof = { name: f.name.trim(), ...Object.fromEntries(Object.keys(BODY).map(k => [k, clean(f[k])])), photo: f.photo }; s.over.pop(); toast('Profile saved', JSON.stringify(b)); return 1; },
+  profile() { return open({ t: 'profile', ...s.prof, font: s.font ? 1 : 0 }); }, scale(v) { const f = top(); f.font = +v; f.dirty = 1; },
+  saveprofile() { const f = top(), b = JSON.parse(keep()); b.over.pop(); s.prof = { name: f.name.trim(), ...Object.fromEntries(Object.keys(BODY).map(k => [k, clean(f[k])])), photo: f.photo }; if (f.font) s.font = 1; else delete s.font; s.over.pop(); toast('Profile saved', JSON.stringify(b)); return 1; },
   leave() { s.over.pop(); return 1; },
   pop() {
     const f = top(); if (f.t === 'climb' && sig(f) !== f.was) { const b = keep(); s.over.pop(); toast(f.mode === 'edit' ? 'Changes not saved' : 'Climb not saved', b); return 1; }
@@ -472,10 +497,15 @@ const ACT = {
   },
   plan(v) { const p = s.plans.find(x => x.id === v) || { id: null, name: '', last: null, items: [] }; return open({ t: 'plan', ...p, items: p.items.map(x => ({ ...x })) }); },
   boards() { return open({ t: 'boards', where: s.boards[0]?.id.split('-')[0] || 'moon' }); }, where(v) { top().where = v; },
-  board(v) { const mine = s.boards.find(b => b.id === v), p = boardNow()?.id === v ? mine : boardPlan(v, s.climbs, mine); return open({ t: 'board', id: v, g: p.g, g0: p.g, n: p.n, n0: p.n, up: mine?.up || 0 }); },
-  boardnow() { ACT.boards(); return ACT.board(s.boards[0].id); },
-  startboard() { const b = keep(), f = top(), was = boardNow()?.id === f.id; s.boards = [{ id: f.id, up: shifted(boardPlan(f.id, s.climbs), f.g, f.g0, f.up), n: f.n, g: f.g, last: s.now, at: was ? s.boards[0].at : tick() }, ...s.boards.filter(x => x.id !== f.id)]; s.over = []; s.view = 'Today'; toast(boardPlan(f.id, s.climbs).name + (was ? ' changed' : ' started'), b); return 1; },
-  stopboard() { const b = keep(); s.boards[0].last = null; s.over = []; toast('Plan stopped. Your climbs stay in the journal.', b); return 1; },
+  board(v) { const mine = s.boards.find(b => b.id === v), p = running(v) ? mine : boardPlan(v, s.climbs, mine); return open({ t: 'board', id: v, g: p.g, g0: p.g, n: p.n, n0: p.n, up: mine?.up || 0 }); },
+  startboard() {
+    const b = keep(), f = top(), was = running(f.id), first = s.boards[0], one = { id: f.id, up: shifted(boardPlan(f.id, s.climbs), f.g, f.g0, f.up), n: f.n, g: f.g };
+    let next = was && first.id === f.id ? { ...one, last: first.last, at: first.at, ...(first.k && { k: first.k }) } : { ...one, last: s.now, at: tick(), ...(was?.did && { k: was.did }) };
+    /* fewer climbs can finish it right now, even when they were done on other days */
+    const x = boardState(next, true, s.climbs); if (x.done && x.done !== s.now) next = { ...one, last: s.now, at: tick(), k: x.did };
+    s.boards = [next, ...s.boards.map((y, i) => { const z = !i && boardState(y, true, s.climbs); return z ? { ...y, last: z.done || y.last, k: z.did } : y; }).filter(y => y.id !== f.id)]; s.over = []; s.view = 'Today'; toast(boardPlan(f.id, s.climbs).name + (!was ? ' started' : f.g !== f.g0 || f.n !== f.n0 ? ' changed' : ' continued'), b); return 1;
+  },
+  stopboard() { const b = keep(), mine = s.boards.find(x => x.id === top().id); mine.last = null; delete mine.k; s.over = []; toast('Plan removed. Your climbs stay in the journal.', b); return 1; },
   kits() { return open({ t: 'kits' }); },
   kit(v) { const p = s.plans.find(x => x.base === v) || { id: null, base: v, name: KITS[v].name, last: null, items: tailor(v, s.sets, +s.prof.weight || 0) }; return open({ t: 'plan', ...p, items: p.items.map(x => ({ ...x })) }); },
   resetkit() { const b = keep(), f = s.over.pop(); s.plans = s.plans.filter(x => x.id !== f.id); toast('Back to the standard plan', b); return ACT.kit(f.base); },
@@ -494,35 +524,47 @@ const ACT = {
   askplan() { s.ask = { title: 'Delete this workout?', text: 'The sets you already logged stay in your journal.', no: 'Keep it', yes: 'Delete', then: 'delplan' }; },
   delplan() { const f = s.over.pop(); s.plans = s.plans.filter(x => x.id !== f.id); toast('Workout deleted'); return 1; },
   drop() { const b = keep(), f = s.over.pop(); s.today = s.today.filter(x => x.ex !== f.ex); toast('Removed from today', b); return 1; },
-  new() { return open({ t: 'climb', g: s.last, n: 1, n0: 0, wall: null, tags: [], note: null, photo: null, log: [], name: '' }); },
+  new(v) { return open({ t: 'climb', ...(v && v !== s.now && { on: v }), g: s.last, n: 1, n0: 0, wall: null, tags: [], note: null, photo: null, log: [], name: '' }); },
   project(v) { const c = s.climbs.find(x => x.id === v); return open({ ...c, t: 'climb', mode: 'project', on: s.now, n0: c.n, n: 1, tags: [...c.tags] }); },
   edit(v) { const [id, on] = v.split('@'), c = s.climbs.find(x => x.id === id), n = c.log.find(l => l.date === on).n; return open({ ...c, t: 'climb', mode: 'edit', on, n, n0: c.n - n, early: on !== c.log.at(-1).date, tags: [...c.tags] }); },
-  g(v) { const f = top(); f.g = Math.min(17, Math.max(0, f.g + +v)); }, n(v) { const f = top(); f.n = Math.max(1, f.n + +v); },
+  g(v) { const f = top(); f.g = f.t === 'climb' ? nextGrade(f.g, +v) : Math.min(17, Math.max(0, f.g + +v)); }, grade(v) { top().g = +v; }, n(v) { const f = top(); f.n = Math.max(1, f.n + +v); },
   wall(v) { top().wall = v; }, tag(v) { const t = top().tags, i = t.indexOf(v); i < 0 ? t.push(v) : t.splice(i, 1); }, note() { top().note = ''; },
   save(v) {
-    const f = top(), b = JSON.parse(keep()), sent = +v, on = f.mode === 'edit' ? f.on : s.now; b.over.pop();
+    const f = top(), b = JSON.parse(keep()), sent = +v, on = f.on || s.now; b.over.pop();
     /* a second go at a project on the same day adds to that day */
     const same = f.log.find(l => l.date === on), log = same ? f.log.map(l => l === same ? { ...l, n: f.mode === 'edit' ? f.n : l.n + f.n } : l) : [...f.log, { date: on, n: f.n }];
-    const c = { id: f.id || uid(), at: f.mode === 'edit' ? f.at : tick(), g: f.g, sent, wall: f.wall, tags: f.tags, note: f.note?.trim() || null, photo: f.photo, log, name: f.name?.trim() || null }, n = attempts(c);
-    if (f.mode === 'edit') s.climbs = s.climbs.map(x => x.id === c.id ? c : x); else { s.climbs = [c, ...s.climbs.filter(x => x.id !== c.id)]; if (!f.mode) s.last = f.g; if (sent) navigator.vibrate?.(30); }
-    s.over.pop(); toast(f.mode === 'edit' ? `V${c.g} updated` : !sent ? `V${c.g} saved to projects` : n === 1 ? `V${c.g} flashed` : `V${c.g} sent in ${n} attempts`, JSON.stringify(b)); return 1;
+    const c = { id: f.id || uid(), at: f.mode === 'edit' ? f.at : stamp(on), g: f.g, sent, wall: f.wall, tags: f.tags, note: f.note?.trim() || null, photo: f.photo, log, name: f.name?.trim() || null, ...(f.off && !sent && { off: 1 }) }, n = attempts(c);
+    if (f.mode === 'edit') s.climbs = s.climbs.map(x => x.id === c.id ? c : x); else { s.climbs = [c, ...s.climbs.filter(x => x.id !== c.id)]; if (!f.mode && !f.on) s.last = f.g; if (sent) navigator.vibrate?.(30); }
+    s.over.pop(); toast(f.mode === 'edit' ? `${G(c.g)} updated` : !sent ? `${G(c.g)} saved to projects` : n === 1 ? `${G(c.g)} flashed` : `${G(c.g)} sent in ${n} attempts`, JSON.stringify(b)); return 1;
   },
-  askclimb() { const f = top(); s.ask = { title: `Delete this V${f.g}?`, text: f.log.length > 1 ? `It disappears from all ${f.log.length} days you tried it, and from your progress.` : 'It disappears from your journal and your progress.', no: 'Keep it', yes: 'Delete', then: 'delclimb' }; },
-  delclimb() { const f = s.over.pop(); s.climbs = s.climbs.filter(x => x.id !== f.id); toast(`V${f.g} deleted`); return 1; },
+  /* what was typed in the sheet is kept. A project's sheet starts at 1 attempt, so 1 is not counted as a try today */
+  archive() {
+    const f = top(), l = f.log.at(-1); f.off = f.off ? 0 : 1; if (f.mode === 'project' && f.n === 1) Object.assign(f, { mode: 'edit', on: l.date, n: l.n });
+    ACT.save(0); s.toast.text = f.off ? 'Archived. It stays in your journal and progress.' : 'Back in your projects'; return 1;
+  },
+  askclimb() { const f = top(); s.ask = { title: `Delete this ${G(f.g)}?`, text: f.log.length > 1 ? `It disappears from all ${f.log.length} days you tried it, and from your progress.` : 'It disappears from your journal and your progress.', no: 'Keep it', yes: 'Delete', then: 'delclimb' }; },
+  delclimb() { const f = s.over.pop(); s.climbs = s.climbs.filter(x => x.id !== f.id); toast(`${G(f.g)} deleted`); return 1; },
+  find() { return open({ t: 'find', q: '' }); },
+  own() { const id = top().ex, [name, zone] = s.ex[id]; return open({ t: 'own', id, name, zone }); },
+  saveown() {
+    const f = top(), name = f.name.trim(); if (Object.keys(s.ex).some(k => k !== f.id && s.ex[k][0].toLowerCase() === name.toLowerCase())) { toast('You already have an exercise with this name'); return; }
+    const b = JSON.parse(keep()); b.over.pop(); s.ex[f.id] = [name, f.zone, s.ex[f.id][2], 0]; s.over.pop(); toast(name + ' saved', JSON.stringify(b)); return 1;
+  },
+  delown() { const f = top(), b = JSON.parse(keep()); b.over.splice(-2); s.over.splice(-2); delete s.ex[f.id]; toast(f.name + ' deleted', JSON.stringify(b)); return 1; },
   pick() { return open({ t: 'pick', plan: top()?.t === 'plan', name: null, zone: null, unit: 0 }); }, custom() { top().name = ''; return 1; }, uncustom() { top().name = null; return 1; },
   zone(v) { top().zone = +v; }, unit(v) { top().unit = +v; },
   /* a name that is already on the list opens that exercise, so its history stays in one place */
   addex() { const f = top(), name = f.name.trim(), same = Object.keys(s.ex).find(k => s.ex[k][0].toLowerCase() === name.toLowerCase()), id = same || uid(); if (!same) { const b = keep(); s.ex[id] = [name, f.zone, f.unit, 0]; toast(name + ' added to your exercises', b); } return ACT.ex(id); },
   ex(v) {
-    const f = top(), day = f?.t === 'day' ? f.day : 0; if (f?.t === 'pick') s.over.pop();
+    const f = top(); if (f?.t === 'pick') s.over.pop(); const day = top()?.t === 'day' ? top().day : 0;
     if (f?.plan) { const i = top().items.findIndex(x => x.ex === v); if (i >= 0) return ACT.item(i); const l = near(v, 0); return open({ t: 'target', i: null, ex: v, sets: 3, reps: l.reps, kg: l.kg, mm: l.mm }); }
     const l = !day && !s.sets.some(x => !x.day && x.ex === v) && s.today.find(x => x.ex === v) || near(v, day); return open({ t: 'ex', ex: v, day, kg: l.kg, reps: l.reps, mm: l.mm });
   },
   kg(v) { const f = top(); f.kg += +v; if (!s.ex[f.ex][3]) f.kg = Math.max(0, f.kg); }, reps(v) { const f = top(); f.reps = Math.max(1, f.reps + +v); }, mm(v) { const f = top(); f.mm = EDGES[EDGES.indexOf(f.mm) + +v] || f.mm; },
-  addset() { const f = top(), w = !f.day && s.today.find(x => x.ex === f.ex)?.w || s.sets.find(x => x.day === f.day && x.ex === f.ex)?.w; s.sets.push({ id: uid(), at: tick(), date: localDate(date(f.day)), ex: f.ex, kg: f.kg, reps: f.reps, mm: f.mm, ...(w && { w }) }); },
+  addset() { const f = top(), w = !f.day && s.today.find(x => x.ex === f.ex)?.w || s.sets.find(x => x.day === f.day && x.ex === f.ex)?.w; s.sets.push({ id: uid(), at: stamp(localDate(date(f.day))), date: localDate(date(f.day)), ex: f.ex, kg: f.kg, reps: f.reps, mm: f.mm, ...(w && { w }) }); },
   unset(v) { const b = keep(); s.sets = s.sets.filter(x => x.id !== v); toast('Set removed', b); },
   prog(v) { s.prog = +v; return 1; }, pex(v) { s.pex = v; },
-  day(v) { const day = -until(v), e = dates(v); return e.length === 1 && !visits(day).length && !workout(day).length ? ACT.event(e[0].id) : open({ t: 'day', day }); },
+  day(v) { const day = -until(v), e = dates(v); return e.length === 1 && day < 0 ? ACT.event(e[0].id) : open({ t: 'day', day }); },
   backup() { backupFile = makeBackup(); backupFile.catch(() => { }); return open({ t: 'backup' }); }, // made ahead: Share has to open right after the tap
   export() { sendBackup().then(ok => { if (!ok) return; s.backup = Date.now(); toast('Backup made'); commit(); draw(); }).catch(() => { toast('The backup could not be made. Try again.'); draw(); }); },
   photo() { camera.value = ''; camera.click(); }, choosefile() { picker.value = ''; picker.click(); },
@@ -554,15 +596,18 @@ const stepBack = () => { if (s.ask) ACT.no(); else if (s.over.length) ACT.pop();
 const level = () => (s.view !== 'Today') + s.over.length + (s.ask ? 1 : 0);
 const sync = () => { if (moving) return; const want = level(); while (at < want) history.pushState({ n: ++at }, ''); if (at > want) { const by = want - at; at = want; jump(by); } };
 
+/* taps that only change what is on screen: the journal is not gone through again for them, unless the last save failed */
+const LOOK = new Set('tab month where boards board kits kit plan item new project edit find own day friend half event newevent invite sharing recovery profile group bring pick custom uncustom g grade n wall tag note zone unit scale sets kg reps mm prog pex install os nohome pop no'.split(' '));
 function listen() {
   addEventListener('popstate', e => { if (moving) return land(); const n = e.state?.n || 0; if (n > at) return jump(at - n); for (; at > n; at--) stepBack(); if (level() < at) sync(); });
   ui.addEventListener('click', e => {
     const b = e.target.closest('[data-do]'); if (!b) return;
     const [k, v] = b.dataset.do.split(':'), before = s.toast;
-    redate(); const up = ACT[k](v); commit(before); draw(up);
+    const midnight = s.now !== localDate(); if (midnight) redate();
+    const up = ACT[k](v); if (midnight || shot === null || !LOOK.has(k)) commit(before); draw(up);
     if (k === 'addset') { const l = ui.querySelector('.sets'); l.scrollTop = l.scrollHeight; }
     if (k === 'pex') ui.querySelector('.strip [aria-pressed=true]').scrollIntoView({ inline: 'center', block: 'nearest' });
-    if (['note', 'custom', 'group', 'bring'].includes(k) || k === 'newevent' && !v) ui.querySelector('#note,.sheet input[type=text]')?.focus();
+    if (['note', 'custom', 'group', 'bring'].includes(k) || k === 'newevent' && !v) ui.querySelector(k === 'note' ? '#note' : '.sheet input[type=text]')?.focus();
     sync();
   });
   ui.addEventListener('input', e => {
@@ -570,7 +615,8 @@ function listen() {
     f[k] = e.target.value;
     if (f.t === 'plan') f.dirty = 1;
     if (f.t === 'newevent') f.dirty = 1;
-    if (['group', 'bring', 'newevent'].includes(f.t)) ui.querySelector('.go.p').disabled = !ready(f);
+    if (f.t === 'find') ui.querySelector('#found').innerHTML = found(f.q);
+    if (['group', 'bring', 'newevent', 'own'].includes(f.t)) ui.querySelector('.go.p').disabled = !ready(f);
     if (f.t === 'pick') ui.querySelector('[data-do=addex]').disabled = !(f.name.trim() && f.zone != null);
     if (f.t === 'profile') { f.dirty = 1; const w = wrong(f); ui.querySelector('#wrong').textContent = w || PRIVATE(); ui.querySelector('.go').disabled = !!w || adding > 0; }
   });

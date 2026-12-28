@@ -11,7 +11,7 @@ const TEXT = {
 };
 
 /* me: {name, group, owner, code, until, climbs, training}; friends: [{id, name, face, climbs, training, records: Map}]; events: [{id, title, note, day, by, going: [person ids]}], soonest first */
-export let me = null, friends = [], events = [], restore = null, waiting = 0, at = null, offline = false, moved = false, version = 0;
+export let me = null, friends = [], events = [], restore = null, next = null, waiting = 0, at = null, offline = false, moved = false, version = 0;
 let db, session, sentPerson, hooks, renewing, running, again;
 
 const all = req => new Promise((ok, no) => { req.onsuccess = () => ok(req.result); req.onerror = () => no(req.error); });
@@ -36,7 +36,7 @@ async function put(values, clearPushed) {
 export async function start(h) {
   hooks = h;
   const kv = (await open()).transaction('kv').objectStore('kv');
-  [session, me, restore, sentPerson, moved, at] = await Promise.all(['session', 'me', 'restore', 'person', 'moved', 'at'].map(k => all(kv.get(k)))); // one transaction, so nothing else may be awaited in between
+  [session, me, restore, next, sentPerson, moved, at] = await Promise.all(['session', 'me', 'restore', 'next', 'person', 'moved', 'at'].map(k => all(kv.get(k)))); // one transaction, so nothing else may be awaited in between
   friends = await all((await open()).transaction('kv').objectStore('kv').get('friends')) || [];
   events = await stored('events') || [];
   me ||= null; version++;
@@ -46,7 +46,7 @@ const stored = async k => all((await open()).transaction('kv').objectStore('kv')
 /* The app can be open twice, installed and in the browser, on one account: whatever the other window saved last counts. */
 async function newer() { const x = await stored('session'); if (!x || x.access === session?.access) return false; session = x; return true; }
 export async function refresh() {
-  await newer(); const m = await stored('me') || null; restore = await stored('restore');
+  await newer(); const m = await stored('me') || null; restore = await stored('restore'); next = await stored('next');
   if (JSON.stringify(m) !== JSON.stringify(me)) { me = m; moved = await stored('moved'); friends = await stored('friends') || []; events = await stored('events') || []; version++; hooks.changed(); }
 }
 
@@ -70,8 +70,10 @@ const token = () => renewing ??= (async () => {
     catch (e) { if (![400, 401, 403, 404].includes(e.status)) throw e; await adopt(await call('/auth/v1/signup', { data: {} }), !!me); }
   }
   if (session.heal) {
-    const d = await call('/rest/v1/rpc/restore_account', { p_code: restore }, session.access);
-    if (d.error && d.error !== 'bad_code') throw Error(TEXT[d.error]);
+    for (const code of [next, restore].filter(Boolean)) { // a new code may have reached the server without its answer reaching the phone
+      const d = await call('/rest/v1/rpc/restore_account', { p_code: code }, session.access);
+      if (!d.error) break; if (d.error !== 'bad_code') throw Error(TEXT[d.error]);
+    }
     session.heal = false; await put({ session });
   }
   return session.access;
@@ -89,8 +91,8 @@ async function rpc(name, args = {}, second) {
 }
 /* the journal stays on the phone; only the link to the account goes */
 async function forget(gone) {
-  me = null; friends = []; events = []; restore = null; sentPerson = null; waiting = 0; at = null; moved = !!gone; version++;
-  await put({ me, friends: null, events: null, restore, person: null, at, moved: gone || null }, true);
+  me = null; friends = []; events = []; restore = next = null; sentPerson = null; waiting = 0; at = null; moved = !!gone; version++;
+  await put({ me, friends: null, events: null, restore, next, person: null, at, moved: gone || null }, true);
 }
 
 export const plain = code => code.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -109,10 +111,13 @@ export async function join(code, name) {
 /* the account and its journal, for a phone that is not signed in */
 export async function recover(code) {
   const d = await rpc('restore_account', { p_code: code });
-  restore = plain(code); moved = false; friends = []; events = []; sentPerson = null;
-  await put({ restore, moved: null, friends: null, events: null, person: null }, true);
+  restore = plain(code); next = null; moved = false; friends = []; events = []; sentPerson = null;
+  await put({ restore, next, moved: null, friends: null, events: null, person: null }, true);
   return d;
 }
+/* Kept as `next` until the server confirms it. If the answer is lost, sync() asks again with the same code; when both ask at once, the first answer counts. */
+async function swap() { const code = next; await rpc('new_restore', { p_restore: code }); if (next !== code) return; restore = code; next = null; version++; await put({ restore, next }); }
+export async function newRestore() { if (!next) { next = secret(16); await put({ next }); } await swap(); }
 const act = (name, args) => rpc(name, args).then(() => { sync(); });
 export const share = (climbs, training) => act('set_shares', { p_climbs: climbs, p_training: training });
 export const newCode = () => act('new_code');
@@ -166,7 +171,7 @@ export function sync() {
   if (!me) return Promise.resolve();
   if (running) { again = true; return running; }
   const was = state();
-  return running = (async () => { do { again = false; await push(); if (me) await pull(); if (me) await plan('group_events').catch(e => console.warn('Events', e.message)); } while (again && me); offline = false; })()
+  return running = (async () => { do { again = false; if (next) await swap(); await push(); if (me) await pull(); if (me) await plan('group_events').catch(e => console.warn('Events', e.message)); } while (again && me); offline = false; })()
     .catch(e => { offline = true; if (e.status) console.warn('Sync', e.status, e.detail); })
     .finally(() => { running = null; if (state() !== was) hooks.changed(); });
 }
