@@ -2,7 +2,7 @@
  --page:light-dark(#cfd6da,#050607);--ink:light-dark(#15191b,#f3f6f7);--ink2:light-dark(#22282b,#d3dadd);
  --glass:light-dark(rgb(244 248 250/.6),rgb(18 22 25/.4));--edge:light-dark(rgb(255 255 255/.55),rgb(255 255 255/.2));--fill:light-dark(rgb(255 255 255/.55),rgb(255 255 255/.13));
  --accent:#c2541a;--hot:light-dark(#c2541a,#ff8b3d);--mark:light-dark(#572105,#ff8b3d);--mute:light-dark(rgb(21 25 27/.42),rgb(255 255 255/.42));
- --pill:light-dark(#15191b,#eef2f4);--onpill:light-dark(#fff,#15191b)}
+ --rock:light-dark(rgb(194 84 26/.45),rgb(224 104 40/.42));--navy:light-dark(rgb(60 90 180/.35),rgb(66 98 196/.42));--pill:light-dark(#15191b,#eef2f4);--onpill:light-dark(#fff,#15191b)}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:var(--page);color:var(--ink);font:400 15px/1.35 "Hanken Grotesk",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:grid;place-items:center;overflow:hidden}
@@ -11,7 +11,7 @@ button:active{opacity:.7}
 button:focus-visible,textarea:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
 .climb .over button:focus-visible{outline-color:#fff}
 h1,h2,p{margin:0;font-weight:400}
-h1,h2,.focus p:first-child,.tiles b,.row b{font-family:"Mona Sans","Hanken Grotesk",system-ui,sans-serif;font-weight:600;font-stretch:112.5%;letter-spacing:-.01em}
+h1,h2,.row b{font-family:"Mona Sans","Hanken Grotesk",system-ui,sans-serif;font-weight:600;font-stretch:112.5%;letter-spacing:-.01em}
 svg{display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;width:22px;height:22px}
 ::selection{background:var(--accent);color:#fff}
 
@@ -25,7 +25,7 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:
 .climb .scene img{transform:translate(-50%,calc(var(--y)*-174%)) scale(1.74)}
 .scene::after{content:"";position:absolute;inset:0;background:linear-gradient(light-dark(transparent,rgb(10 12 14/.76)),light-dark(transparent,rgb(10 12 14/.74)) 18%,light-dark(transparent,rgb(10 12 14/.6)) 40%)}
 .climb .scene::after{background:linear-gradient(rgb(10 12 14/.66),rgb(10 12 14/.5) 90px,rgb(10 12 14/.46) 50%,transparent)}
-.log,.panel,.tiles button,.sheet,.tabs{background:var(--glass);border:1px solid var(--edge);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4)}
+.log,.panel,.sheet,.tabs{background:var(--glass);border:1px solid var(--edge);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4)}
 .over{color:var(--ink)}.climb .over{color:#fff}
 
 /* Every tab is one page. Only lists that grow scroll, inside their own panel.
@@ -42,22 +42,35 @@ h2{font-size:16px;line-height:1.25;letter-spacing:0}
 .items span{display:block}
 
 /* today */
-.focus{padding:8px 6px 0;height:18cqh}
-.focus p:first-child{font-size:21px;line-height:1.2;margin-bottom:4px;text-wrap:balance}
+.gap{height:18cqh}
+.log span .sub{display:block;font-weight:400}.log.quiet>span{text-align:left}.log.quiet i{background:var(--fill);color:inherit}.quiet svg{width:18px;height:18px}
+.kits .panel{text-align:left;gap:4px}.kits span{display:block}.sheet .care{margin-top:8px;color:var(--ink);font-weight:500}
 .log{display:flex;align-items:center;justify-content:space-between;width:100%;height:54px;padding:0 5px 0 16px;border-radius:16px;font-size:16px;font-weight:500}
 .log i{display:grid;place-items:center;width:42px;height:42px;border-radius:11px;background:var(--accent);color:#fff}
-.tiles{display:grid;grid-auto-flow:column;grid-auto-columns:calc(50% - 5px);gap:10px;overflow-x:auto;scrollbar-width:none;scroll-snap-type:x mandatory;margin:0 -12px;padding:0 12px;scroll-padding:0 12px}
-.tiles:has(>:nth-child(3)){grid-auto-columns:43%}
-.tiles button{border-radius:16px;padding:10px 16px 14px;text-align:left;scroll-snap-align:start}
-.tiles b{display:block;font-size:30px;line-height:1.15;margin-bottom:4px}
-.tiles span{display:block}
 .page>.sent{flex:1 0 132px;padding-bottom:0;overflow:hidden}
 .list{flex:1 1 0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;margin:10px -16px 0;padding:2px 16px 28px;-webkit-mask:linear-gradient(#000 calc(100% - 32px),transparent);mask:linear-gradient(#000 calc(100% - 32px),transparent)}
 .list:focus-visible{outline:3px solid var(--mark);outline-offset:-3px;border-radius:16px}
+/* few projects take only the room they need, many scroll and leave the rest to Sent today */
+.page>.projects{flex:0 1 auto;max-height:36cqh}.projects .list{flex:0 1 auto;min-height:0}.page>.events{flex-shrink:0;max-height:27cqh}
 .row{display:grid;grid-template-columns:52px 1fr;align-items:center}
 .row b{font-size:20px;line-height:1}
 
-.more{margin-top:8px}
+.heat{color:light-dark(color-mix(in srgb,#4a4f52 calc(var(--f)*85%),#7d3207),#ff8b3d);opacity:calc(1 - var(--f)*.45)}@media(prefers-color-scheme:light){.heat{opacity:1}} /* light glass is mid grey, a see-through orange would not read there, so it turns grey instead */
+/* journal: orange for climbing, navy for training, both on a day that had both */
+.page>.month{flex:1 0 316px;padding-bottom:12px}.month header{align-items:center}.month .prev svg{transform:scaleX(-1)}.month .step svg{width:18px;height:18px}
+.month .sub{display:flex;align-items:center;gap:5px;margin-top:4px}.month .sub i{flex:none;width:10px;height:10px;border-radius:3px}.month .sub .gym{margin-left:5px}
+.cal{flex:1;display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:auto;grid-auto-rows:1fr;gap:3px;margin-top:8px}
+.cal>*{display:grid;place-items:center;border-radius:10px;font:600 15px "Mona Sans",system-ui,sans-serif;font-stretch:112.5%}.cal small{font:400 12px/1.6 "Hanken Grotesk",system-ui,sans-serif;color:var(--ink2)}.cal span{font-weight:400;color:var(--ink2)}
+.wall{background:var(--rock)}.gym{background:var(--navy)}.wall.gym{background:linear-gradient(135deg,var(--rock) 60%,var(--navy) 60%)}
+.cal .now{outline:2px solid var(--ink);outline-offset:-2px;color:var(--ink);font-weight:600}.cal button:focus-visible{outline:3px solid var(--mark);outline-offset:1px}
+
+/* events: a dot, so it also shows on a day that already has a colour */
+.cal .date{position:relative}.cal .date:not(.wall,.gym){background:var(--fill)}.cal .date::after{content:"";position:absolute;bottom:6px;width:6px;height:6px;border-radius:50%;background:var(--ink)}
+.month .sub .date{width:6px;height:6px;margin-left:5px;border-radius:50%;background:var(--ink)}
+.event{display:grid;grid-template-columns:1fr 48px;align-items:center;gap:8px}.event .row{grid-template-columns:52px 1fr}
+.tick{display:grid;place-items:center;width:48px;height:48px}.tick::before{content:"";grid-area:1/1;width:28px;height:28px;border-radius:8px;border:2px solid var(--ink2)}.tick svg{grid-area:1/1;z-index:1;width:16px;height:16px;stroke-width:3;color:#fff}.tick[aria-pressed=true]::before{background:var(--accent);border-color:var(--accent)}
+.yes{display:flex;align-items:center;justify-content:center;gap:8px}.yes svg{width:18px;height:18px;stroke-width:2.6}
+.said{margin-top:12px;max-height:24cqh;overflow-y:auto;white-space:pre-line}.sheet .said{color:var(--ink)}.title,.said{overflow-wrap:anywhere}
 
 /* new climb */
 .bar{display:grid;grid-template-columns:72px 1fr 72px;align-items:center;min-height:52px;padding:0 18px;text-align:center}
@@ -108,7 +121,7 @@ textarea::placeholder{color:var(--ink2);opacity:1}
    A thin gesture line may touch the space under the menu; a row of buttons (taller than 40px) gets the full gap. */
 :root{--top:env(safe-area-inset-top,0px);--low:env(safe-area-inset-bottom,0px)}
 html,body{overscroll-behavior:none}body{height:100dvh}button{-webkit-user-select:none;user-select:none}
-.tiles,.strip{overscroll-behavior-x:contain}
+.strip{overscroll-behavior-x:contain}
 .phone{padding:var(--top) 0 max(var(--low) - 12px,min(var(--low),(var(--low) - 40px)*99))}
 .phone:not(.climb) .scene img{transform:translate(-50%,calc(132px + var(--top) - 32.3%))}
 
@@ -124,12 +137,9 @@ html,body{overscroll-behavior:none}body{height:100dvh}button{-webkit-user-select
 .mini{min-height:48px;padding:0 14px}
 .toggle{display:flex;overflow:hidden}.toggle button{min-height:48px;padding:0 12px}
 .toggle [aria-pressed=true]{background:var(--accent);color:#fff}
-.focus{display:grid;grid-template-columns:1fr 48px;align-content:start}
-.focus button{display:grid;place-items:center;width:48px;height:48px;margin:-10px -8px 0 0}.focus svg{width:18px;height:18px}
 button.row{width:100%;min-height:48px;text-align:left;grid-template-columns:52px 1fr 14px}
 .row>svg{width:14px;height:14px;color:var(--ink2)}
 .row b small{display:block;font:400 13px/1.3 "Hanken Grotesk",system-ui,sans-serif;letter-spacing:0;color:var(--ink2)}
-.plans button{display:flex;flex-direction:column}.tiles.plans b{flex:1;font-size:16px;line-height:1.25;margin-bottom:8px;overflow-wrap:anywhere}
 .add{min-height:48px;margin:-14px 0;color:var(--mark);font-weight:500;font-size:14px}
 .planned{margin-top:0;max-height:max(120px,34cqh);overflow-y:auto;scrollbar-width:none}
 .tries+.tries{margin-top:8px}
@@ -148,9 +158,9 @@ button.row{width:100%;min-height:48px;text-align:left;grid-template-columns:52px
 .pic{text-align:left;border-radius:16px;color:var(--mark);font-weight:500}.pic svg{color:var(--ink)}
 .body{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}.body span{display:block;margin-bottom:8px;font-size:13px;color:var(--ink2)}.body b{font:600 14px "Mona Sans",system-ui,sans-serif;color:var(--ink)}
 .tabs{grid-template-columns:repeat(5,1fr);padding:2px}
-input[type=text]{width:100%;height:48px;margin-bottom:8px;padding:0 12px;font:inherit;font-size:16px;color:inherit;background:var(--fill);border:0;border-radius:10px}
+input:is([type=text],[type=date]){width:100%;height:48px;margin-bottom:8px;padding:0 12px;font:inherit;font-size:16px;color:inherit;background:var(--fill);border:0;border-radius:10px}
 input[type=text]::placeholder{color:var(--ink2);opacity:1}input:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
-.sheet p{color:var(--ink2)}
+.sheet p{color:var(--ink2)}.tall{height:96px;margin-top:0}[type=date]{-webkit-appearance:none;appearance:none;text-align:left}
 .wide{grid-column:1/-1;margin-top:4px;font-size:15px}
 .num.kg{font-size:76px;line-height:1.2}
 .sets{max-height:min(168px,22cqh);overflow-y:auto;scrollbar-width:none;gap:0;margin-top:4px}
@@ -206,6 +216,6 @@ input[type=text]::placeholder{color:var(--ink2);opacity:1}input:focus-visible{ou
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root{--glass:light-dark(#eff3f5,#1b2023)}}
 /* Safari before 17.5 does not know light-dark(): one dark look there */
 @supports not (color:light-dark(#000,#fff)){
-:root{color-scheme:dark;--page:#050607;--ink:#f3f6f7;--ink2:#d3dadd;--glass:rgb(18 22 25/.4);--edge:rgb(255 255 255/.2);--fill:rgb(255 255 255/.13);--hot:#ff8b3d;--mark:#ff8b3d;--mute:rgb(255 255 255/.42);--pill:#eef2f4;--onpill:#15191b}
+:root{color-scheme:dark;--page:#050607;--ink:#f3f6f7;--ink2:#d3dadd;--glass:rgb(18 22 25/.4);--edge:rgb(255 255 255/.2);--fill:rgb(255 255 255/.13);--hot:#ff8b3d;--mark:#ff8b3d;--mute:rgb(255 255 255/.42);--rock:rgb(224 104 40/.42);--navy:rgb(66 98 196/.42);--pill:#eef2f4;--onpill:#15191b}
 .scene::after{background:linear-gradient(rgb(10 12 14/.76),rgb(10 12 14/.74) 18%,rgb(10 12 14/.6) 40%)}.climb .scene::after{background:linear-gradient(rgb(10 12 14/.66),rgb(10 12 14/.5) 90px,rgb(10 12 14/.46) 50%,transparent)}
-.mini,.toggle{border-color:var(--edge)}.months .top b,.web .weak,.web .weak small{color:var(--hot)}.ask>div{background:#1b2023}}
+.mini,.toggle{border-color:var(--edge)}.heat,.months .top b,.web .weak,.web .weak small{color:var(--hot)}.ask>div{background:#1b2023}}

@@ -59,16 +59,66 @@ export function usualFlash(climbs) {
   return null;
 }
 
-/* one suggestion; what was worked today or on the journal day before it is skipped, unless that leaves nothing */
-export function focus(climbs, sets, a = analyse(climbs, sets)) {
-  const before = Math.min(...[...climbs, ...sets].map(x => x.day).filter(d => d > 0)), days = [0, before];
-  const done = t => days.some(d => t.zone == null ? climbs.filter(c => c.day === d && has(c, t.name)).length >= 3 : sets.some(x => x.day === d && x.zone === t.zone));
-  const t = a.next.find(x => !done(x)) || a.next[0];
-  if (!t) return null;
-  if (t.zone != null) return { ...t, kind: 'zone' };
-  const low = t.grade ?? Math.max(0, (a.usual ?? 1) - 1);
-  return { ...t, kind: t.state, low, high: Math.min(17, low + 1), usual: a.usual };
+/* Standard training plans. An item is: exercise, sets, reps or seconds, weight for the first time.
+   Doses follow coaching practice (Entralpi and strengthclimbing.com for hangs, Hörst for push work twice a week). Research backs strength
+   training next to climbing (PMC9806751), not one exact set of numbers; which style or zone points to which plan is our own rule. */
+export const KITS = {
+  fingers: { name: 'Stronger fingers', goal: 'Hold small edges for longer.', rest: 'Twice a week, 48 hours apart. Warm up well, rest 3 minutes between hangs and let go with 3 seconds left in you. A minus weight means help, from a band or your feet on a chair.',
+    care: 'Not for you yet if you have climbed for less than a year, are still growing or have a sore finger. Stop at any sharp pain.', styles: ['Crimp', 'Pocket', 'Pinch', 'Sloper'], zone: 0, items: [['hangboard', 6, 7], ['push-ups', 3, 10], ['plank', 3, 30]] },
+  pull: { name: 'Pull power', goal: 'Pull harder on steep walls and big moves.', rest: 'Twice a week, with a day between. Rest 3 minutes between sets and stop 2 or 3 reps before you fail. Too hard? Set a minus weight for help.',
+    styles: ['Overhang', 'Power', 'Dynamic', 'Jug'], zone: 1, items: [['pull-ups', 4, 5], ['lock-off', 3, 8], ['row', 3, 8, 10], ['hanging-leg-raises', 3, 8]] },
+  core: { name: 'Body tension', goal: 'Keep your feet on and your hips close to the wall.', rest: 'Twice a week, with a day between. Rest 2 minutes between sets. Learn the lifts light before you add weight.',
+    styles: ['Heel/toe', 'Balance'], zone: 4, items: [['hanging-leg-raises', 3, 8], ['plank', 3, 40], ['deadlift', 3, 5, 20], ['squat', 3, 8, 20]] },
+  push: { name: 'Balanced shoulders', goal: 'Train the muscles that climbing leaves out.', rest: 'Twice a week, on a rest day or after climbing. Rest 2 minutes between sets and keep it moderate.',
+    styles: [], zone: 2, items: [['overhead-press', 3, 8, 10], ['push-ups', 3, 12], ['row', 3, 10, 10], ['triceps-extension', 3, 10, 5]] }
+};
+const step5 = kg => Math.floor(kg / 2.5) * 2.5;
+/* the plan's exercises with weights from what this person did last; body weight in kg, or 0 when it is not filled in */
+export const tailor = (id, sets, body) => KITS[id].items.map(([ex, n, reps, kg = 0]) => {
+  const past = sets.filter(x => x.ex === ex && x.day < RECENT), day = Math.min(...past.map(x => x.day)), l = past.filter(x => x.day === day).sort((a, b) => b.kg - a.kg || b.reps - a.reps)[0], x = { ex, sets: n, reps, kg, mm: EXERCISES[ex][4] ? 20 : 0 };
+  /* a first hang is never at full body weight: about half of it is taken off. Later ones never ask for longer than the last one held */
+  if (ex === 'hangboard') return l ? { ...x, sets: l.kg < 0 ? n : 5, reps: Math.min(10, l.reps), kg: l.kg, mm: l.mm || 20 } : { ...x, kg: step5(-(body * .45 || 30)) };
+  if (!l) return x;
+  /* a set done as a plan asked was not a best effort, so it is repeated as it is and nothing drifts down */
+  const met = l.reps >= (Object.values(KITS).find(k => k.name === l.w)?.items.find(i => i[0] === ex)?.[2] ?? Infinity), own = ex === 'pull-ups' ? body : 0;
+  if (own || !EXERCISES[ex][3]) return { ...x, kg: met ? l.kg : step5((own + l.kg) * (1 + Math.min(l.reps, 12) / 30) / (1 + (reps + 2) / 30) - own) }; // Epley, two reps kept in reserve
+  if (ex === 'pull-ups' || l.kg > 0) return { ...x, kg: l.kg, reps: met ? reps : Math.min(reps, l.reps) };
+  return { ...x, kg: l.kg, reps: Math.min(reps * 2, Math.max(met ? reps : Math.ceil(reps / 2), l.reps)) };
+});
+/* one plan that fits now, and why; never one done yesterday, and no hangs for someone new to them */
+export function suggest(climbs, sets, a = analyse(climbs, sets)) {
+  const hung = sets.filter(x => x.ex === 'hangboard'), free = id => !sets.some(x => x.w === KITS[id].name && x.day < 2) && (id !== 'fingers' || !hung.some(x => x.day < 2) && (hung.some(x => x.day < RECENT) || a.usual >= 4));
+  const by = f => Object.keys(KITS).find(id => f(KITS[id]) && free(id));
+  for (const t of a.weak) { const id = by(k => k.styles.includes(t.name)); if (id) return { id, why: t.name + ' is a weak style for you' }; }
+  for (const z of a.zones.filter(z => z.idle).sort((x, y) => (y.last ?? 1e4) - (x.last ?? 1e4))) { const id = by(k => k.zone === z.zone); if (id) return { id, why: z.last == null ? z.name + ' is missing from your training' : `Last ${z.name.toLowerCase()} training was ${Math.floor(z.last / 7)} weeks ago` }; }
+  const id = ['push', 'core', 'pull'].find(free); return id ? { id, why: 'A good start next to your climbing' } : null;
 }
+
+/* Climbing plans: three walls, three goals. Most numbers come from coaching guides (Climb Intel for the Kilter, Mantle for spray walls, Unlevel Edge
+   for MoonBoard power), not from trials. Our own: one grade lower on the MoonBoard, two after a long break, MoonBoard endurance, and volume on the MoonBoard and spray wall. */
+export const BOARDS = {
+  moon: { name: 'MoonBoard', shift: -1, tip: 'Grades here feel hard, so this starts one grade lower. If 40° is too steep, use 25° where your gym has it. Nothing this easy on it? Take its easiest climbs or choose another wall.' },
+  spray: { name: 'Spray wall', shift: 0, tip: 'A spray wall has no set grades, so make up climbs that feel like this one.' },
+  kilter: { name: 'Kilter Board', shift: 0, tip: 'Use 25° or 30° for that, then your usual angle.' }
+};
+/* from: easiest grade, counted from your best; each wall has its number of climbs and how to do them */
+export const GOALS = {
+  endurance: { name: 'Endurance', goal: 'Keep going when your arms get tired.', from: -4, moon: [4, 'Climb all of them back to back: that is one round. Do 3 rounds and rest 4 minutes between them. If you fall in the first round, go easier.'],
+    spray: [3, 'Make circuits of 20 to 30 moves that you can just finish when fresh. Do 3 laps of each. Rest as long as a lap takes, or up to twice that.'], kilter: [4, 'Climb all of them back to back: that is one round. Do 4 rounds and rest 4 minutes between them. If you fall in the first round, go easier.'] },
+  power: { name: 'Power', goal: 'Do harder moves than you can today.', from: 0, care: 'Not in your first year of climbing, or with sore fingers or shoulders. Leave 48 hours between hard days and stop at any sharp pain.',
+    moon: [4, 'Give each one up to 5 good tries and rest 3 to 5 minutes between tries.'], spray: [3, 'Make climbs of 4 to 8 hard moves. Give each one up to 5 good tries and rest 3 to 5 minutes between tries.'], kilter: [4, 'Give each one up to 4 good tries and rest 3 to 5 minutes between tries.'] },
+  volume: { name: 'Volume', goal: 'Climb a lot, and climb it well.', from: -3, moon: [8, 'All different, with 2 minutes of rest between them. Stop when your feet get sloppy.'],
+    spray: [8, 'All different, with 2 minutes of rest between them. Stop when your feet get sloppy.'], kilter: [10, 'All different, with 1 minute of rest between them. Stop when your feet get sloppy.'] }
+};
+export const isBoard = id => { const [w, g, more] = String(id).split('-'); return !more && Object.hasOwn(BOARDS, w) && Object.hasOwn(GOALS, g); };
+/* one session for this person; `mine` is what they changed: grades up or down, number of climbs */
+export function boardPlan(id, climbs, mine) {
+  const [w, g] = id.split('-'), wall = BOARDS[w], goal = GOALS[g], recent = highest(climbs.filter(c => c.day < RECENT)), best = recent ?? highest(climbs), [n, how] = goal[w];
+  const base = (best ?? 2) + goal.from + wall.shift - (recent == null && best != null ? 2 : 0), at = best == null && mine ? mine.g : base + (mine?.up || 0); // with no sends, what they set themselves is the best guess
+  return { id, name: wall.name + ' ' + goal.name.toLowerCase(), goal: goal.goal, tip: wall.tip, care: goal.care, how, best, recent, base, g: Math.min(17, Math.max(0, at)), n: mine?.n || n };
+}
+/* what to remember of a grade changed from g0 to g: how far it is from this person's level */
+export const shifted = (plan, g, g0, up) => plan.best == null ? 0 : g === g0 ? up : g - plan.base;
 
 /* the last 8 months with one value each: the highest grade sent, or the most weight in pull-ups; null when there is nothing */
 function monthly(today, value) {
@@ -101,14 +151,15 @@ export function news(j) {
 }
 
 /* The saved form: one record per climb, set, workout and own exercise, plus three single ones. `day` is worked out again on every load. */
-export const blank = () => ({ prof: { name: '', height: '', weight: '', span: '', photo: null }, climbs: [], sets: [], plans: [], ex: { ...EXERCISES }, today: [], todayDate: null, last: 2, hidden: null, backup: null });
+export const blank = () => ({ prof: { name: '', height: '', weight: '', span: '', photo: null }, climbs: [], sets: [], plans: [], ex: { ...EXERCISES }, today: [], todayDate: null, boards: [], last: 2, hidden: null, backup: null }); // hidden: no longer used, kept so older journals and backups still match
 const pickKeys = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
+const BOARD = ['id', 'up', 'n', 'g', 'last', 'at']; // a climbing plan someone started: grades up or down, climbs, easiest grade that day, day, moment; the newest is first
 const KEYS = { climb: ['id', 'at', 'g', 'sent', 'wall', 'tags', 'note', 'photo', 'log', 'name'], set: ['id', 'at', 'date', 'ex', 'kg', 'reps', 'mm', 'w'], // w: name of the workout it was done in; new keys go last, or every old record would look changed
-  plan: ['id', 'at', 'name', 'last', 'items'] };
+  plan: ['id', 'at', 'name', 'last', 'items', 'base'] }; // base: the standard plan this one is a changed copy of
 export const toRecords = s => [
   ...s.climbs.map(c => ({ type: 'climb', ...pickKeys(c, KEYS.climb) })), ...s.sets.map(x => ({ type: 'set', ...pickKeys(x, KEYS.set) })), ...s.plans.map(p => ({ type: 'plan', ...pickKeys(p, KEYS.plan) })),
   ...Object.entries(s.ex).filter(([id]) => !Object.hasOwn(EXERCISES, id)).map(([id, [name, zone, sec]]) => ({ type: 'exercise', id, name, zone, sec })),
-  { type: 'profile', id: 'profile', ...s.prof }, { type: 'session', id: 'session', date: s.todayDate, items: s.today }, { type: 'settings', id: 'settings', last: s.last, hidden: s.hidden, backup: s.backup }
+  { type: 'profile', id: 'profile', ...s.prof }, { type: 'session', id: 'session', date: s.todayDate, items: s.today, ...(s.boards.length && { boards: s.boards }) }, { type: 'settings', id: 'settings', last: s.last, hidden: s.hidden, backup: s.backup }
 ];
 export function fromRecords(records) {
   const s = blank(), of = t => records.filter(r => r.type === t && !r.deleted), one = t => of(t)[0];
@@ -117,7 +168,7 @@ export function fromRecords(records) {
   s.plans = of('plan').map(r => pickKeys(r, KEYS.plan)).sort((a, b) => b.at - a.at);
   for (const e of of('exercise')) s.ex[e.id] = [e.name, e.zone, e.sec, 0];
   if (one('profile')) s.prof = pickKeys(one('profile'), Object.keys(s.prof));
-  if (one('session')) { s.today = one('session').items; s.todayDate = one('session').date; }
+  if (one('session')) { s.today = one('session').items; s.todayDate = one('session').date; s.boards = (one('session').boards ?? []).map(b => pickKeys(b, BOARD)); }
   if (one('settings')) Object.assign(s, pickKeys(one('settings'), ['last', 'hidden', 'backup']));
   return s;
 }
@@ -135,10 +186,12 @@ function checker(records, photo) {
     climb(r) { need(at(r.at) && int(r.g, 0, 17) && WALL.includes(r.wall) && Array.isArray(r.tags) && r.tags.every(t => HOLDS.includes(t) || MOVES.includes(t)) && named(r.name) && (r.note == null || text2(r.note, 5000)) && photo(r.photo) && Array.isArray(r.log) && r.log.length && r.log.every((l, i) => l && isDate(l.date) && int(l.n, 1, 10000) && (!i || l.date > r.log[i - 1].date)));
       return { ...pickKeys(r, KEYS.climb), sent: r.sent ? 1 : 0, tags: [...new Set(r.tags)], note: r.note || null, photo: r.photo || null, log: r.log.map(l => ({ date: l.date, n: l.n })) }; },
     set(r) { need(at(r.at) && isDate(r.date) && amounts(r) && named(r.w)); return { ...pickKeys(r, KEYS.set), mm: r.mm || 0 }; },
-    plan(r) { need(at(r.at) && text2(r.name, 60) && (r.last == null || isDate(r.last))); return { ...pickKeys(r, KEYS.plan), last: r.last ?? null, items: items(r.items) }; },
+    plan(r) { need(at(r.at) && text2(r.name, 60) && (r.last == null || isDate(r.last)) && (r.base === undefined || typeof r.base === 'string' && Object.hasOwn(KITS, r.base))); return { ...pickKeys(r, KEYS.plan), last: r.last ?? null, items: items(r.items) }; },
     exercise(r) { need(!Object.hasOwn(EXERCISES, r.id) && text2(r.name, 60) && r.name.trim() && int(r.zone, 0, 5)); return { id: r.id, name: r.name, zone: r.zone, sec: r.sec ? 1 : 0 }; },
     profile(r) { need(r.id === 'profile' && text2(r.name, 60) && photo(r.photo) && Object.keys(BODY).every(k => text2(r[k], 5) && bodyOk(k, r[k]))); return { ...pickKeys(r, ['id', 'name', ...Object.keys(BODY)]), photo: r.photo || null }; },
-    session(r) { need(r.id === 'session' && (r.date == null || isDate(r.date))); return { id: r.id, date: r.date ?? null, items: items(r.items) }; },
+    session(r) { need(r.id === 'session' && (r.date == null || isDate(r.date))); const b = r.boards;
+      need(b === undefined || Array.isArray(b) && b.length <= 9 && b.every(x => x && isBoard(x.id) && int(x.up, -100, 100) && int(x.n, 1, 30) && int(x.g, 0, 17) && at(x.at) && (x.last == null || isDate(x.last))) && new Set(b.map(x => x.id)).size === b.length);
+      return { id: r.id, date: r.date ?? null, items: items(r.items), ...(b && { boards: b.map(x => ({ ...pickKeys(x, BOARD), last: x.last ?? null })) }) }; },
     settings(r) { need(r.id === 'settings' && int(r.last, 0, 17) && (r.hidden == null || isDate(r.hidden)) && (r.backup == null || at(r.backup))); return { id: r.id, last: r.last, hidden: r.hidden ?? null, backup: r.backup ?? null }; }
   };
   return r => { need(r && isId(r.id) && Object.hasOwn(CHECK, r.type)); return { type: r.type, ...CHECK[r.type](r) }; };
